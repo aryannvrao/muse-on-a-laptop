@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muse</title>
+<link rel="icon" href="/ui/muse.svg">
+<link rel="stylesheet" href="/ui/app.css">
+</head>
+<body>
+<aside id="side" aria-label="Conversations">
+  <div class="brand"><img src="/ui/muse.svg" alt="" width="24" height="24"><b>Muse</b><button id="hide" class="quiet" title="Hide the list (Ctrl+B)">‹</button></div>
+  <button id="new" class="wide">New conversation</button>
+  <input id="find" type="search" placeholder="Search conversations" aria-label="Search conversations">
+  <nav id="list"></nav>
+  <div id="engine"></div>
+  <button id="shift" class="quiet"></button>
+  <button id="phone" class="quiet" title="Text Muse from your phone"></button>
+</aside>
+<main>
+  <header>
+    <button id="unhide" class="quiet" title="Show the list (Ctrl+B)" hidden>☰</button>
+    <h1 id="title"></h1>
+    <button id="folder" class="chip" title="Open the folder in Explorer"></button>
+    <span class="grow"></span>
+    <button id="panel-toggle" class="quiet" title="Side panel (Ctrl+J)">Side panel</button>
+  </header>
+  <section id="talk" tabindex="-1"><div id="flow"></div></section>
+  <button id="down" hidden>To the latest</button>
+  <div id="strip" hidden></div>
+  <form id="composer" autocomplete="off">
+    <div id="popup" role="listbox" hidden></div>
+    <div id="attached"></div>
+    <textarea id="text" rows="1" placeholder="What should Muse do?" aria-label="Message to Muse"></textarea>
+    <div class="row">
+      <button type="button" id="attach" class="quiet" title="Attach files">Attach</button>
+      <select id="mode" aria-label="How free Muse is"><option value="look">Only look</option><option value="ask">Ask first</option><option value="work">Work freely</option></select>
+      <select id="think" aria-label="How long Muse thinks"><option value="low">Think little</option><option value="medium">Think normally</option><option value="high">Think long</option><option value="xhigh">Think very long</option></select>
+      <span id="activity" aria-live="polite"></span>
+      <span class="grow"></span>
+      <span id="meter" hidden><i></i></span><span id="speed"></span>
+      <button type="button" id="stop" hidden>Stop</button>
+      <button id="send">Send</button>
+    </div>
+    <input id="file" type="file" multiple hidden>
+  </form>
+</main>
+<aside id="panel" aria-label="Side panel" hidden>
+  <div class="tabs" role="tablist">
+    <button data-tab="plan">Plan</button><button data-tab="changes">Changes</button><button data-tab="preview">Preview</button><button data-tab="programs">Programs</button><button data-tab="memory">Memory</button>
+    <span class="grow"></span><button id="panel-close" class="quiet" title="Close (Ctrl+J)">×</button>
+  </div>
+  <div id="panel-body"></div>
+</aside>
+<dialog id="phone-box" aria-label="Phone"></dialog>
+<div id="toast" role="alert" hidden></div>
+<script type="module" src="/ui/app.js"></script>
+</body>
+</html>

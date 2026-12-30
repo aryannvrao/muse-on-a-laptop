@@ -1,0 +1,244 @@
+diff -ru 2a/ggml/src/ggml-sycl/ggml-sycl.cpp 2b/ggml/src/ggml-sycl/ggml-sycl.cpp
+--- a/ggml/src/ggml-sycl/ggml-sycl.cpp	2026-12-24 22:02:19.067824900 +0530
++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp	2026-12-25 03:05:58.171257200 +0530
+@@ -7242,7 +7242,10 @@
+     const auto fits = [&](const ggml_tensor * t) {
+         if (t->op != GGML_OP_MUL_MAT || t->type != GGML_TYPE_F32 || t->src[1]->type != GGML_TYPE_F32) { return false; }
+         const auto * e = static_cast<const ggml_tensor_extra_gpu *>(t->src[0]->extra);
+-        return (t->src[0]->type == GGML_TYPE_IQ4_XS || (t->src[0]->type == GGML_TYPE_Q5_K && t->src[1]->ne[1] <= 8)) && e && e->optimized_feature.reorder &&
++        const auto   k = t->src[0]->type;
++        const auto   n = t->src[1]->ne[1];
++        if ((k == GGML_TYPE_Q4_K) != (a->src[0]->type == GGML_TYPE_Q4_K)) { return false; }
++        return (k == GGML_TYPE_IQ4_XS || (k == GGML_TYPE_Q5_K && n <= 8) || (k == GGML_TYPE_Q4_K && n > 4 && n <= 16)) && e && e->optimized_feature.reorder &&
+                ggml_sycl_muse_xmx_shape(ctx.device, t->src[0], t->src[1]) && ggml_is_contiguous(t) && ggml_is_contiguous(t->src[1]);
+     };
+     if (!on || !fits(a) || ggml_backend_buffer_is_sycl_split(a->src[0]->buffer)) { return false; }
+diff -ru 2a/ggml/src/ggml-sycl/muse_xmx.hpp 2b/ggml/src/ggml-sycl/muse_xmx.hpp
+--- a/ggml/src/ggml-sycl/muse_xmx.hpp	2026-12-24 22:02:19.055825000 +0530
++++ b/ggml/src/ggml-sycl/muse_xmx.hpp	2026-12-25 03:05:58.169257600 +0530
+@@ -390,6 +390,179 @@
+     }
+ };
+ 
++// Q6_K and Q4_K with every load asked for ahead, as muse_xmx::flow does it for IQ4_XS: while a thread works on one half block, the
++// weights of the next half block, the high bits and scales of the next block and the activations of the next group are on their way.
++// Same arithmetic in the same order as muse_xmx::kernel, so the results have the same bits.
++template <fmt F, int NC> struct ahead {
++    static_assert(F == fmt::q6_k || F == fmt::q4_k);
++    static constexpr bool Q6 = F == fmt::q6_k;
++    static constexpr int  P  = kernel<F, NC>::P;
++    static constexpr int  G  = Q6 || NC > 8 ? 256 : 128;
++    static constexpr int  SC = Q6 ? 4 : 3;   // dwords of scales per block
++    const uint8_t * w;
++    const int8_t *  yq;
++    const uint8_t * ys;
++    float *         dst;
++    int64_t         nrows, ldd;
++    int             nb, n;
++
++    auto get(sycl::ext::oneapi::experimental::properties_tag) const { return sycl::ext::oneapi::experimental::properties{sycl::ext::intel::experimental::grf_size<G>}; }
++    void operator()(sycl::nd_item<1> it) const SYCL_ESIMD_KERNEL { rows((int64_t) it.get_global_id(0)); }
++
++    ESIMD_INLINE void load16(simd<uint32_t, 128> & v, const uint8_t * p, int64_t step) const {   // 64 bytes of each row
++#pragma unroll
++        for (int k = 0; k < 8; ++k) { v.template select<16, 1>(k * 16) = esimd::block_load<uint32_t, 16>((const uint32_t *) (p + k * step), al<64>); }
++    }
++    ESIMD_INLINE void load_y(simd<uint32_t, P * 8> & v, simd<uint32_t, P> & s, const int8_t * p, const uint8_t * q) const {
++        constexpr int Q = P < 8 ? P : 8;
++#pragma unroll
++        for (int k = 0; k < P; k += Q) { v.template select<Q * 8, 1>(k * 8) = esimd::block_load<uint32_t, Q * 8>((const uint32_t *) (p + k * 32), al<32>); }
++        s = esimd::block_load<uint32_t, P>((const uint32_t *) q, al<4>);
++    }
++
++    ESIMD_INLINE void rows(int64_t id) const {   // one thread: 8 output rows
++        const int       cg   = (int) (id / (nrows / 8));
++        const int64_t   row0 = (id - cg * (nrows / 8)) * 8, NB = nrows * nb;
++        const int8_t *  py   = yq + (size_t) cg * P * nb * 256;
++        const uint8_t * ps   = ys + (size_t) cg * P * nb * 32;
++        const uint8_t * pw   = w + row0 * nb * 128;
++        const uint8_t * ph   = w + NB * 128 + row0 * nb * 64;                         // Q6_K: high bits
++        const uint8_t * pc   = w + NB * (Q6 ? 192 : 128) + row0 * nb * SC * 4;        // scales
++        const uint8_t * pd   = w + NB * (Q6 ? 208 : 140) + row0 * nb * (Q6 ? 2 : 4);  // d, or d and dmin
++        float *         dst  = this->dst + cg * NC * ldd;
++        const int       n    = this->n - cg * NC;
++        simd<float, NC * 8>   acc = 0.0f;
++        simd<uint32_t, 128>   wv[2], hn;
++        simd<uint32_t, P * 8> yv[2];
++        simd<uint32_t, P>     sv[2];
++        simd<uint32_t, 8 * SC> cn;
++        simd<sycl::half, Q6 ? 8 : 16> dn;
++        simd<uint32_t, 8>     lane({0, 1, 2, 3, 4, 5, 6, 7});
++        const simd<uint32_t, 8> at = lane * uint32_t(nb);
++        const auto load_s = [&](int b) __attribute__((always_inline)) {
++            simd<uint32_t, 8> ib = at + uint32_t(b);
++            cn = esimd::gather<uint32_t, 8 * SC, SC>((const uint32_t *) pc, simd<uint32_t, 8>(ib * uint32_t(SC * 4)));
++            if constexpr (Q6) {
++                dn = esimd::gather<sycl::half, 8>((const sycl::half *) pd, simd<uint32_t, 8>(ib * 2u));
++            } else {
++                simd<uint32_t, 8> x = esimd::gather<uint32_t, 8>((const uint32_t *) pd, simd<uint32_t, 8>(ib * 4u));
++                dn = x.template bit_cast_view<sycl::half>();
++            }
++        };
++        load16(wv[0], pw, (int64_t) nb * 128);
++        if constexpr (Q6) { load16(hn, ph, (int64_t) nb * 64); }
++        load_s(0);
++        load_y(yv[0], sv[0], py, ps);
++        for (int b = 0; b < nb; ++b) {
++            const bool             more = b + 1 < nb;
++            simd<uint32_t, 8 * SC> sc = cn;
++            simd<float, 8>         d, dmin;
++            if constexpr (Q6) {
++                d = dn;
++            } else {
++                simd<sycl::half, 8> dh = dn.template select<8, 2>(0), mh = dn.template select<8, 2>(1);
++                d    = dh;
++                dmin = mh;
++            }
++            simd<uint32_t, 64> th[2];
++            if constexpr (Q6) {
++#pragma unroll
++                for (int k = 0; k < 8; ++k) {
++                    th[0].template select<8, 1>(k * 8) = hn.template select<8, 1>(k * 16);
++                    th[1].template select<8, 1>(k * 8) = hn.template select<8, 1>(k * 16 + 8);
++                }
++                if (more) { load16(hn, ph + (b + 1) * 64, (int64_t) nb * 64); }
++            }
++            if (more) { load_s(b + 1); }
++#pragma unroll
++            for (int hb = 0; hb < 2; ++hb) {
++                if (hb == 0) { load16(wv[1], pw + b * 128 + 64, (int64_t) nb * 128); } else if (more) { load16(wv[0], pw + b * 128 + 128, (int64_t) nb * 128); }
++                simd<uint32_t, 64> t0, t1;
++#pragma unroll
++                for (int k = 0; k < 8; ++k) {
++                    t0.template select<8, 1>(k * 8) = wv[hb].template select<8, 1>(k * 16);
++                    t1.template select<8, 1>(k * 8) = wv[hb].template select<8, 1>(k * 16 + 8);
++                }
++                transpose8(t0);
++                transpose8(t1);
++                if constexpr (Q6) { transpose8(th[hb]); }
++#pragma unroll
++                for (int g = 0; g < 4; ++g) {
++                    const int gg = hb * 4 + g;
++                    if (gg < 7 || more) { load_y(yv[(gg + 1) & 1], sv[(gg + 1) & 1], py + (size_t) (b * 8 + gg + 1) * P * 32, ps + (size_t) (b * 8 + gg + 1) * P * 4); }
++                    simd<int8_t, 256> A, A1;
++                    simd<float, 8>    ws, wm;
++                    simd<short, 8>    s0, s1;
++                    if constexpr (Q6) {
++                        simd<uint32_t, 64> x;
++                        if (g & 1) { x = t1; } else { x = t0; }
++                        x = (x >> (g < 2 ? 0 : 4)) & 0x0F0F0F0Fu;
++                        if (g == 0)      { x |= (th[hb] << 4) & 0x30303030u; }
++                        else if (g == 1) { x |= (th[hb] << 2) & 0x30303030u; }
++                        else if (g == 2) { x |= th[hb] & 0x30303030u; }
++                        else             { x |= (th[hb] >> 2) & 0x30303030u; }
++                        x  = ((x | 0x80808080u) - 0x20202020u) ^ 0x80808080u;  // every byte minus 32
++                        A  = x.template bit_cast_view<int8_t>();
++                        A1 = A;
++                        // a group of 32 holds two scales: once with the first 16 weights of every row and once with the last 16
++                        A.template select<128, 1>(128) = 0;
++                        A1.template select<128, 1>(0)  = 0;
++                        const int         kk = hb * 8 + g * 2;
++                        simd<uint32_t, 8> sw = sc.template select<8, 1>(kk / 4 * 8);
++                        s0 = sw.template bit_cast_view<int8_t>().template select<8, 4>(kk % 4);
++                        s1 = sw.template bit_cast_view<int8_t>().template select<8, 4>(kk % 4 + 1);
++                    } else {
++                        simd<uint32_t, 64> x;
++                        if (g < 2) { x = t0; } else { x = t1; }
++                        x = (x >> (4 * (g % 2))) & 0x0F0F0F0Fu;
++                        A = x.template bit_cast_view<int8_t>();
++                        simd<uint32_t, 8> w0 = sc.template select<8, 1>(0), w1 = sc.template select<8, 1>(8), w2 = sc.template select<8, 1>(16);
++                        simd<int, 8>      si, mi;
++                        if (hb == 0) {
++                            si = (w0 >> (8 * g)) & 63u;
++                            mi = (w1 >> (8 * g)) & 63u;
++                        } else {
++                            si = ((w2 >> (8 * g)) & 15u) | (((w0 >> (8 * g + 6)) & 3u) << 4);
++                            mi = ((w2 >> (8 * g + 4)) & 15u) | (((w1 >> (8 * g + 6)) & 3u) << 4);
++                        }
++                        ws = d * simd<float, 8>(si);
++                        wm = dmin * simd<float, 8>(mi);
++                    }
++                    simd<uint32_t, P>       yr = sv[gg & 1];
++                    simd<sycl::half, 2 * P> yh = yr.template bit_cast_view<sycl::half>();
++                    simd<float, NC>         yd = yh.template select<NC, NC == 1 ? 1 : 2>(0), ysum;
++                    if constexpr (!Q6) { ysum = yh.template select<NC, NC == 1 ? 1 : 2>(1); }
++#pragma unroll
++                    for (int c0 = 0; c0 < NC; c0 += 8) {
++                        constexpr int R = NC < 8 ? NC : 8;
++                        simd<uint32_t, R * 8> Bd = yv[gg & 1].template select<R * 8, 1>(c0 * 8);
++                        simd<int8_t, R * 32>  B  = Bd.template bit_cast_view<int8_t>();
++                        simd<int, R * 8>      C  = esimd::xmx::dpas<8, R, int>(A, B);
++                        if constexpr (Q6) {
++                            simd<int, R * 8> C1 = esimd::xmx::dpas<8, R, int>(A1, B);
++#pragma unroll
++                            for (int c = 0; c < R; ++c) { C.template select<8, 1>(c * 8) = C.template select<8, 1>(c * 8) * s0 + C1.template select<8, 1>(c * 8) * s1; }
++                        }
++#pragma unroll
++                        for (int c = 0; c < R; ++c) {
++                            simd<float, 8> f = C.template select<8, 1>(c * 8);
++                            if constexpr (Q6) { f = f * d; } else { f = f * ws; }
++                            acc.template select<8, 1>((c0 + c) * 8) += f * float(yd[c0 + c]);
++                            if constexpr (!Q6) { acc.template select<8, 1>((c0 + c) * 8) -= wm * float(ysum[c0 + c]); }
++                        }
++                    }
++                }
++            }
++        }
++#pragma unroll
++        for (int c = 0; c < NC; ++c) {
++            if (c < n) { esimd::block_store<float, 8>(dst + c * ldd + row0, acc.template select<8, 1>(c * 8), al<4>); }
++        }
++    }
++};
++// measured: Q6_K 1.33x at 16 columns and 1.04x at 8, Q4_K 1.03x to 1.27x at 8 but 0.89x at 16
++template <fmt F, int NC> constexpr bool ahead_wins = (F == fmt::q6_k && (NC == 8 || NC == 16)) || (F == fmt::q4_k && NC == 8);
++
+ // IQ3_XXS and IQ3_S: every byte (or 9 bits) names one of 256 (512) groups of 4 weights, a sign bit per weight comes on top. Each work group keeps
+ // a table of all groups with all 16 sign patterns in shared local memory, so one lookup brings 4 finished signed weights.
+ #ifndef GRF3
+@@ -696,8 +869,9 @@
+     int64_t         nrows, ldd;
+ };
+ 
+-// up to 4 matrices (IQ4_XS or Q5_K) in one launch, so that the chip does not run empty after each of them
+-template <int NC, bool MIXED> struct batch {
++// up to 4 matrices (IQ4_XS or Q5_K, or all Q4_K) in one launch, so that the chip does not run empty after each of them
++enum class mix { iq4_xs, any, q4_k };
++template <int NC, mix M> struct batch {
+     item            it[4];
+     int64_t         end[4];   // threads up to and including each matrix
+     const int8_t *  yq;
+@@ -716,7 +890,11 @@
+         const int64_t   r = a ? it[0].nrows : b ? it[1].nrows : c ? it[2].nrows : it[3].nrows;
+         const int64_t   l = a ? it[0].ldd : b ? it[1].ldd : c ? it[2].ldd : it[3].ldd;
+         const int64_t   s = a ? 0 : b ? end[0] : c ? end[1] : end[2];
+-        if constexpr (MIXED) {
++        if constexpr (M == mix::q4_k) {
++            std::conditional_t<ahead_wins<fmt::q4_k, NC>, ahead<fmt::q4_k, NC>, kernel<fmt::q4_k, NC>>{w, yq, ys, d, r, l, nb, n}.rows(id - s);
++            return;
++        }
++        if constexpr (M == mix::any) {
+             const fmt f = a ? it[0].f : b ? it[1].f : c ? it[2].f : it[3].f;
+             if (f == fmt::q5_k) {
+                 kernel<fmt::q5_k, NC>{w, yq, ys, d, r, l, nb, n}.rows(id - s);
+@@ -793,7 +971,7 @@
+ 
+ template <fmt F, int NC>
+ void launch(sycl::queue & q, const uint8_t * w, const float * y, float * dst, int ne00, int64_t nrows, int n, int64_t stride_y, int64_t ldd) {
+-    using K = std::conditional_t<F == fmt::iq4_xs, flow<NC>, kernel<F, NC>>;
++    using K = std::conditional_t<F == fmt::iq4_xs, flow<NC>, std::conditional_t<ahead_wins<F, NC>, ahead<F, NC>, kernel<F, NC>>>;
+     const int  nb = ne00 / 256, G = (n + NC - 1) / NC;
+     const auto p  = repack<NC>(q, y, ne00, n, stride_y);
+     if constexpr (F == fmt::iq3_xxs) {
+@@ -852,7 +1030,10 @@
+         b.yq = p.yq; b.ys = p.ys; b.nb = ne00 / 256; b.n = n;
+         q.parallel_for(sycl::nd_range<1>(at, 1), b);
+     };
+-    if (std::any_of(m, m + count, [](const item & i) { return i.f != fmt::iq4_xs; })) { go(batch<NC, true>()); } else { go(batch<NC, false>()); }
++    if constexpr (NC == 8 || NC == 16) {
++        if (m[0].f == fmt::q4_k) { go(batch<NC, mix::q4_k>()); return; }   // the caller never mixes Q4_K with other formats
++    }
++    if (std::any_of(m, m + count, [](const item & i) { return i.f != fmt::iq4_xs; })) { go(batch<NC, mix::any>()); } else { go(batch<NC, mix::iq4_xs>()); }
+ }
+ 
+ // the same activations times 2 to 4 matrices, the smallest matrices first

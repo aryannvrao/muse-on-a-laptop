@@ -1,0 +1,347 @@
+diff -ruN 3a/ggml/src/ggml-sycl/ggml-sycl.cpp 3b/ggml/src/ggml-sycl/ggml-sycl.cpp
+--- a/ggml/src/ggml-sycl/ggml-sycl.cpp	2026-12-25 03:05:58.283096000 +0530
++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp	2026-12-25 03:05:58.385783700 +0530
+@@ -7273,6 +7273,7 @@
+ static void ggml_backend_sycl_graph_compute_impl(ggml_backend_sycl_context * sycl_ctx, ggml_cgraph * cgraph) {
+     ggml_sycl_conv_window_match conv_window;
+     std::vector<const ggml_tensor *> muse_done;  // products that ran early in a batch
++    ggml_sycl_muse_new_graph();
+     for (int i = 0; i < cgraph->n_nodes; i++) {
+         ggml_tensor * node = cgraph->nodes[i];
+         if (ggml_sycl_is_view_or_noop(node)) {
+@@ -7316,6 +7317,11 @@
+             }
+         }
+ 
++        if (const int done = ggml_sycl_muse_chain(*sycl_ctx, cgraph, i); done != 0) {
++            i += std::max(done, 0);
++            continue;
++        }
++
+         const int nodes_to_skip = ggml_sycl_fuse(*sycl_ctx, cgraph, i);
+         if (nodes_to_skip != 0) {
+             i += nodes_to_skip;
+diff -ruN 3a/ggml/src/ggml-sycl/mmvq.cpp 3b/ggml/src/ggml-sycl/mmvq.cpp
+--- a/ggml/src/ggml-sycl/mmvq.cpp	2026-12-25 03:05:58.307015700 +0530
++++ b/ggml/src/ggml-sycl/mmvq.cpp	2026-12-25 03:05:58.382784100 +0530
+@@ -7,6 +7,9 @@
+ #include "vecdotq.hpp"
+ #include "muse_xmx.hpp"
+ #include "muse_wide.hpp"
++#include "muse_chain.hpp"
++#include "fusion.hpp"
++#include <functional>
+ 
+ #ifdef GGML_SYCL_MMVQ_HAS_XMX
+ #    include "esimd.hpp"
+@@ -2236,6 +2239,7 @@
+     const auto format = [](ggml_type t) {
+         return t == GGML_TYPE_IQ4_XS ? muse_xmx::fmt::iq4_xs : t == GGML_TYPE_Q6_K ? muse_xmx::fmt::q6_k : t == GGML_TYPE_Q5_K ? muse_xmx::fmt::q5_k : t == GGML_TYPE_Q3_K ? muse_xmx::fmt::q3_k : t == GGML_TYPE_IQ3_XXS ? muse_xmx::fmt::iq3_xxs : muse_xmx::fmt::q4_k;
+     };
++    muse_xmx::g_act = src1;
+     if (g_muse_batch.n > 1 && g_muse_batch.dst[0] == dst) {
+         muse_xmx::item m[4];
+         for (int i = 0; i < g_muse_batch.n; ++i) {
+@@ -2254,6 +2258,81 @@
+     return true;
+ }
+ 
++void ggml_sycl_muse_new_graph() { ++muse_xmx::g_graph; }
++
++int ggml_sycl_muse_chain(ggml_backend_sycl_context & ctx, const ggml_cgraph * cgraph, int i) {
++    static const bool on = [] { const char * e = getenv("MUSE_CHAIN"); return !e || atoi(e) != 0; }();
++    ggml_tensor * const * v = cgraph->nodes + i;
++    if (!on || !ggml_sycl_muse_xmx_enabled(ctx.device) || i + 1 >= cgraph->n_nodes) { return 0; }
++    // same memory or none in common: rows are written while others are still read
++    const auto apart = [](const ggml_tensor * out, const ggml_tensor * in, bool same_ok) {
++        const char * p = (const char *) out->data, * r = (const char *) in->data;
++        return (same_ok && p == r) || p >= r + ggml_nbytes(in) || r >= p + ggml_nbytes(out);
++    };
++    const auto plain = [](const ggml_tensor * t, const ggml_tensor * like) {
++        return t->type == GGML_TYPE_F32 && ggml_is_contiguous(t) && (uintptr_t) t->data % 16 == 0 && ggml_are_same_shape(t, like);
++    };
++    // the product that reads the result, if it takes int8 groups for all columns at once (see muse_xmx::run)
++    const auto next = [&](const ggml_tensor * t, int from) {
++        for (int j = from; j < cgraph->n_nodes && j < from + 4; ++j) {
++            const ggml_tensor * m = cgraph->nodes[j];
++            if (m->op != GGML_OP_MUL_MAT || m->src[1] != t) { continue; }
++            const auto * e = static_cast<const ggml_tensor_extra_gpu *>(m->src[0]->extra);
++            if (!ggml_sycl_muse_xmx_type(m->src[0]->type) || !e || !e->optimized_feature.reorder) { return false; }
++            const int64_t n = t->ne[1], rows = m->src[0]->ne[1];
++            if (muse_wide_cols() > 0 && n >= muse_wide_cols()) { return n <= 256 && m->src[0]->type == GGML_TYPE_IQ4_XS && muse_xmx::wide_fits(muse_xmx::fmt::iq4_xs, t->ne[0], rows); }
++            return n <= 32 && (rows > muse_xmx::split_rows() || n == 1);
++        }
++        return false;
++    };
++    const ggml_tensor * out = nullptr;
++    int                 skip = 0;
++    std::function<void(muse_chain::target)> go;
++    sycl::queue & q = *ctx.stream();
++    const auto act = [](const ggml_tensor * mul, const ggml_tensor * x) { return mul->src[0] == x ? mul->src[1] : mul->src[0]; };
++    if (v[0]->op == GGML_OP_RMS_NORM && i + 4 < cgraph->n_nodes && v[3]->op == GGML_OP_RMS_NORM && v[4]->op == GGML_OP_MUL && v[3]->src[0] == v[2] &&
++        ggml_sycl_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ADD }, {}) && ggml_sycl_can_fuse(cgraph, i + 2, { GGML_OP_ADD, GGML_OP_RMS_NORM, GGML_OP_MUL }, {})) {
++        const ggml_tensor * x = v[0]->src[0], * m1 = act(v[1], v[0]), * a = act(v[2], v[1]), * sum = v[2], * m2 = act(v[4], v[3]);
++        out = v[4];
++        const int N = out->ne[0], n = out->ne[1];
++        if (N % 256 != 0 || N < 1024 || N > 8192 || ggml_sycl_info().max_work_group_sizes[ctx.device] != 1024 || ggml_nelements(m1) != N || ggml_nelements(m2) != N ||
++            m1->type != GGML_TYPE_F32 || m2->type != GGML_TYPE_F32 || (uintptr_t) m1->data % 16 != 0 || (uintptr_t) m2->data % 16 != 0 ||
++            !plain(x, out) || !plain(a, out) || !plain(sum, out) || !plain(out, out) || out->ne[2] != 1 || out->ne[3] != 1 ||
++            !apart(sum, x, true) || !apart(sum, a, true) || !apart(out, x, true) || !apart(out, a, true) || !apart(out, sum, false)) { return 0; }
++        float e1, e2;
++        memcpy(&e1, v[0]->op_params, 4);
++        memcpy(&e2, v[3]->op_params, 4);
++        skip = 4;
++        const auto f = [=](const ggml_tensor * t) { return (float *) t->data; };
++        go = [=, &q](muse_chain::target t) {
++            if (t.yq) { muse_chain::run_chain<true>(q, f(x), f(m1), f(a), f(sum), f(m2), f(out), N, n, e1, e2, t); }
++            else      { muse_chain::run_chain<false>(q, f(x), f(m1), f(a), f(sum), f(m2), f(out), N, n, e1, e2, t); }
++        };
++    } else {
++        const bool glu = v[0]->op == GGML_OP_GLU && ggml_get_glu_op(v[0]) == GGML_GLU_OP_SWIGLU && v[0]->src[1] && ggml_get_op_params_i32(v[0], 1) == 0;
++        const bool sig = v[0]->op == GGML_OP_UNARY && ggml_get_unary_op(v[0]) == GGML_UNARY_OP_SIGMOID && ggml_sycl_can_fuse(cgraph, i, { GGML_OP_UNARY, GGML_OP_MUL }, { GGML_UNARY_OP_SIGMOID });
++        if (!glu && !sig) { return 0; }
++        skip = glu ? 0 : 1;
++        out  = v[skip];
++        const ggml_tensor * x = v[0]->src[0], * g = glu ? v[0]->src[1] : act(v[1], v[0]);
++        const int N = out->ne[0], n = out->ne[1];
++        if (N % 256 != 0 || !plain(x, out) || !plain(g, out) || !plain(out, out) || out->ne[2] != 1 || out->ne[3] != 1 || !apart(out, x, true) || !apart(out, g, true)) { return 0; }
++        go = [=, &q](muse_chain::target t) {
++            if (glu) { muse_chain::run_gated(q, (const float *) x->data, (const float *) g->data, (float *) out->data, N, n, t, [](float s) { return muse_chain::silu(s); }); }
++            else     { muse_chain::run_gated(q, (const float *) x->data, (const float *) g->data, (float *) out->data, N, n, t, [](float s) { return muse_chain::sigmoid(s); }); }
++        };
++        if (!next(out, i + skip + 1)) { return 0; }   // nothing to win without the int8 groups
++    }
++    const int N = out->ne[0], n = out->ne[1];
++    muse_chain::target t{};
++    if (next(out, i + skip + 1)) {
++        t = n == 1 ? muse_chain::make_target<1>(q, N, n) : n == 2 ? muse_chain::make_target<2>(q, N, n) : n <= 4 ? muse_chain::make_target<4>(q, N, n) : n <= 8 ? muse_chain::make_target<8>(q, N, n) : n <= 16 ? muse_chain::make_target<16>(q, N, n) : muse_chain::make_target<32>(q, N, n);
++        muse_xmx::pool(q).holds = {out, (const float *) out->data, muse_xmx::g_graph, N, t.NC, n, N};
++    }
++    go(t);
++    return skip ? skip : -1;
++}
++
+ void ggml_sycl_op_mul_mat_vec_q(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1,
+                                 ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,
+                                 const char * src1_ddq_i, float * dst_dd_i, const int64_t row_low,
+diff -ruN 3a/ggml/src/ggml-sycl/mmvq.hpp 3b/ggml/src/ggml-sycl/mmvq.hpp
+--- a/ggml/src/ggml-sycl/mmvq.hpp	2026-12-25 03:05:58.314013400 +0530
++++ b/ggml/src/ggml-sycl/mmvq.hpp	2026-12-25 03:05:58.381781800 +0530
+@@ -26,6 +26,11 @@
+ bool ggml_sycl_muse_mul_mat(ggml_backend_sycl_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst,
+                             const char * w, const float * y, float * out, int64_t ncols, const dpct::queue_ptr & stream);
+ 
++// The small steps between two of these products in one launch (muse_chain.hpp), MUSE_CHAIN=0 turns it off. Returns how many nodes
++// after node i are done too, 0 if nothing was done.
++int ggml_sycl_muse_chain(ggml_backend_sycl_context & ctx, const ggml_cgraph * cgraph, int i);
++void ggml_sycl_muse_new_graph();
++
+ void ggml_sycl_op_mul_mat_vec_q(
+     ggml_backend_sycl_context & ctx,
+     const ggml_tensor *src0, const ggml_tensor *src1, ggml_tensor *dst,
+diff -ruN 3a/ggml/src/ggml-sycl/muse_chain.hpp 3b/ggml/src/ggml-sycl/muse_chain.hpp
+--- a/ggml/src/ggml-sycl/muse_chain.hpp	1970-01-01 05:30:00.000000000 +0530
++++ b/ggml/src/ggml-sycl/muse_chain.hpp	2026-12-25 03:05:58.420320800 +0530
+@@ -0,0 +1,152 @@
++// The small steps between two big matrices in one launch instead of two or three (every launch waits until the one before it has
++// drained, whatever its size). Same formulas in the same order as norm.cpp, element_wise.cpp and muse_xmx::repack.
++//   run_chain: sum = norm(x) * m1 + a;  out = norm(sum) * m2;  out as int8 groups for the next matrix
++//   run_conv:  the helper's convolution over two neighbouring words, today repeat, add, mul, pad, mul, add
++//   run_gated: out = f(x) * g;                                 out as int8 groups for the next matrix        (f = sigmoid or silu)
++// The groups go to the same place in the scratch memory where muse_xmx::repack would put them, so the matrix only has to skip its repack.
++#pragma once
++#include "muse_xmx.hpp"
++namespace muse_chain {
++constexpr int SG = 16;
++using item = sycl::nd_item<1>;
++
++inline float add16(float x, const item & it) {   // warp_reduce_sum
++#pragma unroll
++    for (int mask = SG / 2; mask > 0; mask >>= 1) { x += sycl::permute_group_by_xor(it.get_sub_group(), x, mask); }
++    return x;
++}
++inline float add_all(float x, const item & it, float * part) {
++    const auto sg = it.get_sub_group();
++    x = add16(x, it);
++    if (sg.get_local_linear_id() == 0) { part[sg.get_group_linear_id()] = x; }
++    sycl::group_barrier(it.get_group());
++    x = 0.0f;
++    for (size_t i = 0; i < (it.get_local_range(0) / SG + SG - 1) / SG; ++i) { x += part[sg.get_local_linear_id() + i * SG]; }
++    return add16(x, it);
++}
++
++inline float silu(float x) {
++    if (x >= 0.0f) { return x / (1.0f + sycl::exp(-x)); }
++    const float e = sycl::exp(x);
++    return (x * e) / (1.0f + e);
++}
++inline float sigmoid(float x) {
++    if (x >= 0.0f) { return 1.0f / (1.0f + sycl::exp(-x)); }
++    const float e = sycl::exp(x);
++    return e / (1.0f + e);
++}
++
++// where muse_xmx::repack puts the groups of 32 of column c0
++struct target { int8_t * yq; uint8_t * ys; int nb, P, NC; };
++
++// 16 neighbouring work items hold 64 numbers of one column, that is two groups of 32; i4 = number of the first float4 / of this item
++inline void put(const target & t, int col, int i4, const sycl::float4 & v, const item & it) {
++    const auto sg = it.get_sub_group();
++    float m = sycl::fmax(sycl::fmax(sycl::fabs(v.x()), sycl::fabs(v.y())), sycl::fmax(sycl::fabs(v.z()), sycl::fabs(v.w())));
++#pragma unroll
++    for (int mask = 4; mask > 0; mask >>= 1) { m = sycl::fmax(m, sycl::permute_group_by_xor(sg, m, mask)); }
++    const float  d = m / 127.f, id = m > 0 ? 127.f / m : 0.f;
++    sycl::float4 x = sycl::rint(v * id);
++    float        s = x.x() + x.y() + x.z() + x.w();   // whole numbers, exact in any order
++#pragma unroll
++    for (int mask = 4; mask > 0; mask >>= 1) { s += sycl::permute_group_by_xor(sg, s, mask); }
++    const int    c = col % t.NC, cg = col / t.NC, g = i4 / 8;
++    const size_t at = ((size_t) cg * t.nb * 8 + g) * t.P + c;
++    reinterpret_cast<sycl::vec<int8_t, 4> *>(t.yq + at * 32)[i4 % 8] = x.convert<int8_t>();
++    if (i4 % 8 == 0) { reinterpret_cast<sycl::half2 *>(t.ys)[at] = sycl::half2(sycl::half(d), sycl::half(d * s)); }
++}
++
++template <int NC> target make_target(sycl::queue & q, int ncols, int n) {
++    constexpr int P  = muse_xmx::kernel<muse_xmx::fmt::iq4_xs, NC>::P;
++    const int     G  = (n + NC - 1) / NC;
++    int8_t *      yq = (int8_t *) muse_xmx::scratch(q, (size_t) G * P * ncols * 9 / 8 + 128);
++    return {yq, (uint8_t *) yq + (size_t) G * P * ncols, ncols / 256, P, NC};
++}
++
++// PACK 0: without the int8 groups. ncols: a multiple of 256, at most 8 * wg. out must not overlap x or a of another column.
++template <bool PACK> void run_chain(sycl::queue & q, const float * x, const float * m1, const float * a, float * sum, const float * m2, float * out, int ncols, int n, float eps1, float eps2, target t, int wg = 1024) {
++    q.submit([&](sycl::handler & h) {
++        sycl::local_accessor<float, 1> parts(sycl::range<1>(2 * wg / SG), h);
++        h.parallel_for(sycl::nd_range<1>((size_t) n * wg, wg), [=](item it) [[sycl::reqd_sub_group_size(SG)]] {
++            const int            row = it.get_group(0), tid = it.get_local_id(0), n4 = ncols / 4;
++            const size_t         off = (size_t) row * n4;
++            float *              p   = parts.get_multi_ptr<sycl::access::decorated::no>().get();
++            const sycl::float4 * x4  = reinterpret_cast<const sycl::float4 *>(x) + off, * a4 = reinterpret_cast<const sycl::float4 *>(a) + off;
++            const sycl::float4 * w1  = reinterpret_cast<const sycl::float4 *>(m1), * w2 = reinterpret_cast<const sycl::float4 *>(m2);
++            sycl::float4         v[2];
++            float                s = 0.0f;
++#pragma unroll
++            for (int k = 0; k < 2; ++k) {
++                const int i = tid + k * wg;
++                if (i < n4) { v[k] = x4[i]; s += sycl::dot(v[k], v[k]); }
++            }
++            s = add_all(s, it, p);
++            const float scale1 = sycl::rsqrt(s / ncols + eps1);
++            s = 0.0f;
++#pragma unroll
++            for (int k = 0; k < 2; ++k) {
++                const int i = tid + k * wg;
++                if (i < n4) {
++                    const sycl::float4 m = w1[i], b = a4[i];
++                    v[k] = scale1 * v[k] * m + b;
++                    s += sycl::dot(v[k], v[k]);
++                }
++            }
++            s = add_all(s, it, p + wg / SG);
++            const float scale2 = sycl::rsqrt(s / ncols + eps2);
++#pragma unroll
++            for (int k = 0; k < 2; ++k) {
++                const int i = tid + k * wg;
++                if (i < n4) {
++                    const sycl::float4 m = w2[i];
++                    const sycl::float4 u = scale2 * v[k] * m;
++                    reinterpret_cast<sycl::float4 *>(sum)[off + i] = v[k];
++                    reinterpret_cast<sycl::float4 *>(out)[off + i] = u;
++                    if constexpr (PACK) { put(t, row, i, u, it); }
++                }
++            }
++        });
++    });
++}
++
++// one work item per float4; f as in element_wise.cpp
++template <typename F> void run_gated(sycl::queue & q, const float * x, const float * g, float * out, int ncols, int n, target t, F f) {
++    q.parallel_for(sycl::nd_range<1>((size_t) n * (ncols / 4), 64), [=](item it) [[sycl::reqd_sub_group_size(SG)]] {
++        const size_t       i  = it.get_global_id(0);
++        const int          n4 = ncols / 4, col = i / n4, i4 = i % n4;
++        const sycl::float4 a  = reinterpret_cast<const sycl::float4 *>(x)[i], b = reinterpret_cast<const sycl::float4 *>(g)[i];
++        const sycl::float4 u(f(a.x()) * b.x(), f(a.y()) * b.y(), f(a.z()) * b.z(), f(a.w()) * b.w());
++        reinterpret_cast<sycl::float4 *>(out)[i] = u;
++        put(t, col, i4, u, it);
++    });
++}
++
++// out[t] = (c0 + base0) * x[t] + (c1 + base1) * x[t - 1], where one coefficient serves 16 neighbouring numbers and the word before the
++// first one of a block is zero. coef: [groups][2 words][2 sides] per word, base: [ncols][2 words] of this side.
++// Today's launches round after every step, so nothing may be fused to a multiply-add here. icx compiles with -ffp-contract=fast, and
++// "#pragma clang fp contract(off)" does not reach the operators inside sycl::vec (convv.cpp, conv.sh). So the products pass through whole
++// numbers: or with a zero that only the host knows, which no compiler can remove.
++inline void run_conv(sycl::queue & q, const float * x, const float * coef, int side, const float * base, float * out, int ncols, int n, int block) {
++    const int groups = ncols / 16;
++    uint32_t  zero   = n < 0;
++    q.parallel_for(sycl::nd_range<2>({(size_t) n, (size_t) ncols / 4}, {1, 64}), [=](sycl::nd_item<2> it) [[sycl::reqd_sub_group_size(SG)]] {
++        const auto    rounded = [zero](float v) { return sycl::bit_cast<float>(sycl::bit_cast<uint32_t>(v) | zero); };
++        const int     t  = it.get_global_id(0), col = it.get_global_id(1) * 4;
++        const size_t  i  = (size_t) t * ncols + col;
++        const bool    first = t % block == 0;
++        const float * c  = coef + (size_t) t * groups * 4 + side * groups * 2 + col / 16;
++        const float   c0 = c[0], c1 = c[groups];
++        const sycl::float4 b0 = *reinterpret_cast<const sycl::float4 *>(base + col), b1 = *reinterpret_cast<const sycl::float4 *>(base + ncols + col);
++        const sycl::float4 v0 = *reinterpret_cast<const sycl::float4 *>(x + i), v1 = first ? sycl::float4(0.0f) : *reinterpret_cast<const sycl::float4 *>(x + i - ncols);
++        sycl::float4       r;
++#pragma unroll
++        for (int k = 0; k < 4; ++k) {
++            const float d0 = b0[k], d1 = b1[k], e0 = v0[k], e1 = v1[k];
++            const float w0 = c0 + d0, w1 = c1 + d1;
++            const float m0 = rounded(w0 * e0), m1 = rounded(w1 * e1);
++            r[k] = m0 + m1;
++        }
++        *reinterpret_cast<sycl::float4 *>(out + i) = r;
++    });
++}
++}  // namespace muse_chain
+diff -ruN 3a/ggml/src/ggml-sycl/muse_xmx.hpp 3b/ggml/src/ggml-sycl/muse_xmx.hpp
+--- a/ggml/src/ggml-sycl/muse_xmx.hpp	2026-12-25 03:05:58.282095100 +0530
++++ b/ggml/src/ggml-sycl/muse_xmx.hpp	2026-12-25 03:05:58.381781800 +0530
+@@ -848,10 +848,27 @@
+     }
+ };
+ 
++// Which activations the scratch memory of a queue holds as int8. The engine names the tensor of a product before it runs (g_act) and
++// counts the graphs (g_graph), as a tensor keeps its values only within one graph. No name: nothing is reused.
++struct content {
++    const void * act = nullptr;
++    const float * y = nullptr;
++    int64_t graph = 0, stride = 0;
++    int nc = 0, n = 0, ne00 = 0;
++    bool operator==(const content & o) const { return act && act == o.act && y == o.y && graph == o.graph && stride == o.stride && nc == o.nc && n == o.n && ne00 == o.ne00; }
++};
++inline const void * g_act   = nullptr;
++inline int64_t      g_graph = 0;
++struct memory { uint8_t * first = nullptr; size_t second = 0; content holds; };
++inline memory & pool(sycl::queue & q) {
++    static std::unordered_map<sycl::queue *, memory> m;
++    return m[&q];
++}
++
+ // scratch memory for the repacked activations of one queue, which runs its kernels in order
+ inline uint8_t * scratch(sycl::queue & q, size_t size) {
+-    static std::unordered_map<sycl::queue *, std::pair<uint8_t *, size_t>> pool;
+-    auto & p = pool[&q];
++    auto & p = pool(q);
++    p.holds  = {};
+     if (p.second < size) {
+         q.wait();
+         if (p.first) { sycl::free(p.first, q); }
+@@ -939,6 +956,8 @@
+ template <int NC> prepared<NC> repack(sycl::queue & q, const float * y, int ne00, int n, int64_t stride_y) {
+     constexpr int P = kernel<fmt::iq4_xs, NC>::P;
+     const int     nb = ne00 / 256, G = (n + NC - 1) / NC;
++    const content now{g_act, y, g_graph, stride_y, NC, n, ne00};
++    if (auto & p = pool(q); p.holds == now) { return {(int8_t *) p.first, p.first + (size_t) G * P * ne00}; }
+     int8_t *      yq = (int8_t *) scratch(q, (size_t) G * P * ne00 * 9 / 8 + 128);
+     uint8_t *     ys = (uint8_t *) yq + (size_t) G * P * ne00;
+     q.parallel_for(sycl::range<1>((size_t) nb * n), [=](sycl::id<1> i) SYCL_ESIMD_KERNEL {
+@@ -966,6 +985,7 @@
+         simd<uint32_t, 8>    off = simd<uint32_t, 8>({0, 1, 2, 3, 4, 5, 6, 7}) * uint32_t(P * 4) + uint32_t((b * 8 * P + c) * 4);
+         esimd::scatter<uint32_t, 8>((uint32_t *) (ys + (size_t) cg * P * nb * 32), off, du);
+     });
++    pool(q).holds = now;
+     return {yq, ys};
+ }
+ 

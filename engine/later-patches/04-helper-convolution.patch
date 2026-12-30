@@ -1,0 +1,72 @@
+diff -ruN 4a/ggml/src/ggml-sycl/mmvq.cpp 4b/ggml/src/ggml-sycl/mmvq.cpp
+--- a/ggml/src/ggml-sycl/mmvq.cpp	2026-12-25 03:05:58.628638900 +0530
++++ b/ggml/src/ggml-sycl/mmvq.cpp	2026-12-25 03:05:58.714241200 +0530
+@@ -2260,10 +2260,55 @@
+ 
+ void ggml_sycl_muse_new_graph() { ++muse_xmx::g_graph; }
+ 
++// the helper's convolution over two neighbouring words (build_dflash2_conv): repeat, add, mul, pad, mul, add in one launch
++static int ggml_sycl_muse_conv(ggml_backend_sycl_context & ctx, const ggml_cgraph * cgraph, int i) {
++    static const ggml_op ops[6] = { GGML_OP_REPEAT, GGML_OP_ADD, GGML_OP_MUL, GGML_OP_PAD, GGML_OP_MUL, GGML_OP_ADD };
++    const ggml_tensor *  s[6];
++    int                  at = i;
++    for (int k = 0; k < 6; ++k, ++at) {
++        while (at < cgraph->n_nodes && (cgraph->nodes[at]->op == GGML_OP_VIEW || cgraph->nodes[at]->op == GGML_OP_RESHAPE)) { ++at; }
++        if (at >= cgraph->n_nodes || cgraph->nodes[at]->op != ops[k] || cgraph->nodes[at]->type != GGML_TYPE_F32) { return 0; }
++        if (k < 5 && (cgraph->nodes[at]->flags & GGML_TENSOR_FLAG_OUTPUT)) { return 0; }
++        s[k] = cgraph->nodes[at];
++    }
++    const int last = at - 1;
++    const auto * out = s[5], * c = s[0]->src[0], * b = s[1]->src[1], * x = s[2]->src[0], * w0 = s[2]->src[1], * w1 = s[4]->src[1], * prev = s[3]->src[0];
++    const int64_t N = out->ne[0], n = out->ne[1], g = N / 16, block = s[3]->ne[1];
++    bool ok = N % 256 == 0 && ggml_nelements(out) == N * n && ggml_is_contiguous(out) && s[5]->src[0] == s[2] && s[5]->src[1] == s[4] && s[1]->src[0] == s[0];
++    // coefficients: one for 16 neighbours, two words, both sides of the convolution next to each other
++    ok = ok && c->type == GGML_TYPE_F32 && c->ne[0] == 1 && c->ne[1] == g && c->ne[2] == 2 && c->ne[3] == n && c->nb[1] == 4 && c->nb[2] == 4 * (size_t) g && c->nb[3] == 16 * (size_t) g;
++    ok = ok && s[0]->ne[0] == 16 && s[0]->ne[1] == g && s[0]->ne[2] == 2 && s[0]->ne[3] == n && ggml_is_contiguous(s[0]) && ggml_are_same_shape(s[0], s[1]) && ggml_is_contiguous(s[1]);
++    ok = ok && b->type == GGML_TYPE_F32 && ggml_nelements(b) == 2 * N && b->ne[3] == 1 && ggml_is_contiguous(b);
++    ok = ok && x->type == GGML_TYPE_F32 && ggml_are_same_shape(x, out) && ggml_is_contiguous(x) && ggml_are_same_shape(s[4], out) && s[4]->src[0]->data == s[3]->data;
++    ok = ok && ggml_are_same_shape(w0, out) && ggml_are_same_shape(w1, out) && w0->nb[1] == s[1]->nb[3] && w1->nb[1] == s[1]->nb[3] &&
++         w0->data == s[1]->data && w1->data == (const char *) s[1]->data + s[1]->nb[2];
++    ok = ok && prev->data == x->data && prev->ne[0] == N && prev->ne[1] == block - 1 && prev->nb[1] == x->nb[1] && prev->nb[2] == x->nb[1] * block &&
++         s[3]->ne[0] == N && s[3]->ne[2] * block == n && s[3]->ne[3] == 1 && ggml_is_contiguous(s[3]) && ggml_are_same_shape(s[4]->src[0], out);
++    for (int k = 0; k < 9 && ok; ++k) { ok = ggml_get_op_params_i32(s[3], k) == (k == 2); }   // one empty word in front, nothing else
++    for (const ggml_tensor * t : { x, b, out, s[0] }) { ok = ok && (uintptr_t) t->data % 16 == 0; }
++    // only the sum may be read by anybody else
++    for (int j = 0, k = i; k < last && ok; ++k) {
++        if (cgraph->nodes[k] == s[j]) { ok = ggml_node_get_use_count(cgraph, k) <= (j == 1 ? 2 : 1); ++j; }
++    }
++    if (!ok) { return 0; }
++    const auto apart = [](const ggml_tensor * p, const ggml_tensor * q) {
++        const char * a = (const char *) p->data, * d = (const char *) q->data;
++        return a >= d + ggml_nbytes(q) || d >= a + ggml_nbytes(p);
++    };
++    // the sum may lie where the input was, as today's steps read it only before: then by way of the memory of the first step
++    const bool direct = apart(out, x) && apart(out, c);
++    if (!direct && !(apart(out, s[0]) && apart(s[0], x) && apart(s[0], c))) { return 0; }
++    float * to = (float *) (direct ? out : s[0])->data;
++    muse_chain::run_conv(*ctx.stream(), (const float *) x->data, (const float *) c->data, 0, (const float *) b->data, to, N, n, block);
++    if (!direct) { ctx.stream()->memcpy(out->data, to, ggml_nbytes(out)); }
++    return last - i;
++}
++
+ int ggml_sycl_muse_chain(ggml_backend_sycl_context & ctx, const ggml_cgraph * cgraph, int i) {
+     static const bool on = [] { const char * e = getenv("MUSE_CHAIN"); return !e || atoi(e) != 0; }();
+     ggml_tensor * const * v = cgraph->nodes + i;
+     if (!on || !ggml_sycl_muse_xmx_enabled(ctx.device) || i + 1 >= cgraph->n_nodes) { return 0; }
++    if (v[0]->op == GGML_OP_REPEAT) { return ggml_sycl_muse_conv(ctx, cgraph, i); }
+     // same memory or none in common: rows are written while others are still read
+     const auto apart = [](const ggml_tensor * out, const ggml_tensor * in, bool same_ok) {
+         const char * p = (const char *) out->data, * r = (const char *) in->data;
+diff -ruN 4a/src/models/dflash2.cpp 4b/src/models/dflash2.cpp
+--- a/src/models/dflash2.cpp	2026-12-25 03:05:58.652236200 +0530
++++ b/src/models/dflash2.cpp	2026-12-25 03:05:58.713240400 +0530
+@@ -105,7 +105,8 @@
+         ggml_tensor * weight = ggml_view_2d(ctx0, weight_all, hidden_size, n_tokens,
+                 weight_all->nb[3], tap * weight_all->nb[2]);
+ 
+-        ggml_tensor * term = ggml_mul(ctx0, weight, values);
++        // values first: then the input is computed before the weights and all steps of the convolution are neighbours in the graph
++        ggml_tensor * term = ggml_mul(ctx0, values, weight);
+         result = result ? ggml_add(ctx0, result, term) : term;
+     }
+     return result;

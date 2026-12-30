@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.gguf
+*.safetensors
+*.bin
+*.log
+*.dll
+*.exe
+.pytest_cache/
+.env*
+*.key

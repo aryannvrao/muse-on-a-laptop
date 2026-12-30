@@ -1,0 +1,47 @@
+diff -ru a/ggml/src/ggml-sycl/ggml-sycl.cpp b/ggml/src/ggml-sycl/ggml-sycl.cpp
+--- a/ggml/src/ggml-sycl/ggml-sycl.cpp
++++ b/ggml/src/ggml-sycl/ggml-sycl.cpp
+@@ -862,6 +862,12 @@
+     GGML_SYCL_DEBUG("%s", debug_get_tensor_str(": tensor", tensor, "\n").c_str());
+     ggml_backend_sycl_buffer_context * ctx = (ggml_backend_sycl_buffer_context *)buffer->context;
+ 
++    if (ggml_backend_buffer_get_usage(buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE && ctx->tensor_extras.empty()) {
++        // Tensors of a compute buffer never get extras (below), so a reset frees nothing. As long as the buffer offers one, two
++        // contexts that share it (Muse and its helper) throw away each other's graphs, and every graph is built again.
++        buffer->iface.reset = nullptr;
++    }
++
+     if (tensor->view_src != NULL) {
+         assert(tensor->view_src->buffer->buft == buffer->buft);
+         return GGML_STATUS_SUCCESS;
+diff -ru a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -3487,6 +3487,7 @@
+         /*.cb          =*/ graph_get_cb(),
+         /*.res         =*/ res,
+         /*.muse_deep   =*/ model.arch == LLM_ARCH_MUSE_GLIMMER && llama_muse_deep_get(),
++        /*.muse_tree   =*/ model.arch == LLM_ARCH_MUSE_GLIMMER && cparams.kv_unified && !cparams.embeddings && !ubatch.equal_seqs(),
+     };
+ }
+ 
+diff -ru a/src/llama-graph.h b/src/llama-graph.h
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -935,6 +935,7 @@
+     llm_graph_result * res;
+ 
+     bool muse_deep = false;
++    bool muse_tree = false; // Muse with one stream for all sequences: how many branches of guesses a batch has is only in the mask
+ 
+     // return true if the "other" params would result in a graph with the same topology as with the current params
+     //   having the same topology allows us to reuse the graph in some cases
+@@ -945,7 +946,7 @@
+             ubatch.n_tokens     == other.ubatch.n_tokens &&
+             ubatch.n_seq_tokens == other.ubatch.n_seq_tokens &&
+             ubatch.n_seqs       == other.ubatch.n_seqs &&
+-            ubatch.n_seqs_unq   == other.ubatch.n_seqs_unq &&
++            (ubatch.n_seqs_unq  == other.ubatch.n_seqs_unq || (muse_tree && other.muse_tree)) &&
+             ubatch.is_mixed()   == other.ubatch.is_mixed() &&
+             (
+                 (!ubatch.token && !other.ubatch.token) ||
