@@ -1,5 +1,5 @@
 # Train Muse in its own harness, browser included (27 December 2026)
-User's wishes: "Can't we just train it on our browser mcp"; "a very efficient agent harness so it would test high marks in all tests". Researched without helpers. Nothing built or started.
+User's wishes: (…); "a very efficient agent harness so it would test high marks in all tests". Researched without helpers. Nothing built or started.
 [R] read in the paper, [S] only seen in a search summary, [G] my estimate.
 
 ## What a harness is worth

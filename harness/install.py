@@ -8,7 +8,7 @@ HERE = Path(__file__).resolve().parent
 APP = Path.home() / ".muse-harness/app"
 ENGINE = Path.home() / ".muse-harness/engine"
 FIRST = Path.home() / ".lmstudio/extensions/backends/llama.cpp-win-x86_64-vulkan-avx2-muse-1.0.0/muse"  # engine v1, which v2 is built on
-PARTS = ["agent.py", "app.py", "browse.py", "compare.py", "desk.py", "docs.py", "engine.py", "extra.py", "job.py", "lessons.py", "muse.py", "remote.py", "safety.py", "shift.py", "book.py", "tools.py", "vary.py", "README.md", "ui", "commands"]
+PARTS = ["agent.py", "app.py", "browse.py", "compare.py", "desk.py", "docs.py", "engine.py", "extra.py", "job.py", "lessons.py", "muse.py", "peek.py", "remote.py", "safety.py", "shift.py", "book.py", "tools.py", "vary.py", "README.md", "ui", "commands"]
 LINKS = """
 param($exe, $script, $folder, $icon, $remove)
 $ErrorActionPreference = 'Stop'

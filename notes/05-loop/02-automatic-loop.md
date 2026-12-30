@@ -15,7 +15,7 @@
 - **Open:** contest problems are one kind of thinking. A gain there must also show in tool use and terminal work before it counts for the app. Old contests may be remembered, so only differences between versions count, not the height itself.
 - **Next for terminal work:** harder tasks, by joining several jobs in one or from larger projects [not built].
 
-## The spring: a loop that refills itself (27 December, 21:50; the user: (…))
+## The spring: a loop that refills itself (27 December, 21:50; the user: (…), (…))
 **The arithmetic.** Every source of gain is a well: each round takes a share of what is left, so one well alone runs dry. If one point gained opens R new points elsewhere, everything a closed loop can ever gain is *first water / (1 - R)*. R under 1 dries up, R over 1 is exponential. Water from outside keeps it going for ever: gain per round = inflow / (1 - R).
 
 | Well | Card units | Refilled by |

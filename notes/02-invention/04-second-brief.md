@@ -1,6 +1,6 @@
 # Brief 2: make Muse much more capable, not a little
 
-The user asked tonight for something groundbreaking that makes Muse "extremely intelligent". Your first invention searched inside one reading of one text. This time look at the largest lever we have measured.
+The user asked tonight for something groundbreaking that makes Muse (…). Your first invention searched inside one reading of one text. This time look at the largest lever we have measured.
 
 ## What our own numbers say
 - Learning from the real error message: 57 tasks that had failed before; solved 18% without help, 34% with the message, 37% with message and old program (Ideas of 24 December/results.md). Nothing inside the model (loops, steering, louder layers, proofreader) came near that.
