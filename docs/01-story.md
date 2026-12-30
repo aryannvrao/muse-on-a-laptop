@@ -34,7 +34,7 @@ Details: [02-engine.md](02-engine.md).
 
 **Done.** Single blocks first, then more than a hundred combinations. The best ones were checked on 300 short questions that had not been used for choosing.
 
-**Came out.** Layers 3 to 8, 18 and 20 a second time at 70% strength: 85 instead of 62 of 300 right, without written thinking. All layers twice: 3 of 24. Later, with written thinking switched on, the gain disappeared: 93 instead of 111 of 384.
+**Came out.** Layers 3 to 8, 18 and 20 a second time at 70% strength: 85 instead of 62 of 300 right, without written thinking. All layers twice: 3 of 24. With written thinking switched on, playing all layers twice solved 93 instead of 111 of 384, and no other wiring was ever shown to help there.
 
 **Decided.** Looping only replaces thinking that the model can also do in words. Published gains come from training with billions of words, which we don't have. The idea was closed, reopened twice with better designs, and closed again.
 
@@ -51,6 +51,18 @@ Notes: [looping](../notes/04-inventions/02-looping.md), [first plan for a score 
 **Came out.** One sentence ("think efficiently: use only the reasoning needed to decide the answer") saved 27% of the words with 24 of 24 puzzles right. A spelling memory repaired 73 instead of 22 of 88 weak spots. Of eleven ideas three worked, and four failed or half failed the same night. All four had relied on the model's own signals.
 
 Notes: [ideas](../notes/01-first-week/02-new-ideas-report.md), [the night's report](../notes/01-first-week/04-night-research-report.md), [its tests](../notes/01-first-week/06-night-research-tests.md). Details: [03-harness.md](03-harness.md).
+
+## 24 to 25 December: what does each layer do?
+
+**Wanted.** "Map how it thinks." If we knew which layers do what, we could loop, train or remove the right ones.
+
+**Done.** Each of the 52 layers was left out once, first with security questions and puzzles, then while the model read five kinds of text. For every layer we looked at how much more surprising each word became.
+
+**Came out.** Sums sit mostly in layer 38, helped by 37 and 41. Putting things in order hangs on the last layers. Code, security and prose share the same layers, 21 to 26 and 31 to 33. **No layer belongs to security alone.** A few layers in the middle are hardly missed when they are left out one at a time.
+
+**Decided.** The map shows where a loss hurts, not where knowledge is stored. So we don't choose layers for training by it. That was a disappointment, and it saved us from training the wrong half of the model.
+
+Notes: [results](../notes/01-first-week/09-ideas-results.md).
 
 ## 24 to 25 December: a small research group
 
@@ -79,7 +91,9 @@ Notes: [first invention](../notes/02-invention/02-invention.md), [second inventi
 
 **Came out.** Two foreign add-ons helped: one halves the words at the same share of right answers, one raises right tool use from 69 to 88%. A promising coder version of the model did not keep its promise. The agent program solved as many repair jobs as a well-known small one (67 and 69 of 80) in a third less time: a better program made the model faster, not smarter.
 
-**The childhood idea.** The owner asked whether a model that may first explore a world freely would solve tasks in it better later. Two studies pointed in opposite directions. Our first test (explore a folder, keep notes) saved only 12% of the time, but it showed why: the model reopens the files anyway to be sure. That finding became the "open book" two days later.
+**The childhood idea.** The owner asked whether a model that may first explore a world freely would solve tasks in it better later. Two studies pointed in opposite directions, so the idea was designed with marks and then waited. When its simplest form was tested in the night of 28 December, notes about a folder saved only 12% of the time. But the test showed why: the model opens the files again anyway to be sure. That finding became the "open book" in the same night: don't take notes, read everything beforehand and keep the finished reading.
+
+**A second opinion.** Another company's agents got our notes and the task to find holes in them, with critics of their own. They agreed that untrained loops are dead. They also repeated a false number twice, because their leader had a tool for opening sources and never used it. Since then a number counts only after somebody has opened its source.
 
 Notes: [training plan](../notes/03-team/09-training-plan.md), [childhood](../notes/04-inventions/03-childhood.md).
 

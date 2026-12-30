@@ -4,7 +4,7 @@ Source: [`engine/`](../engine). Original notes: [plan](../notes/03-team/06-engin
 
 ## The reasoning
 
-To write one token, the chip reads all the weights once: 14.5 GB. The memory of this laptop delivers a few times that per second. So a plain model can't write much faster than memory speed divided by file size, whatever the chip can compute. There are exactly three ways out:
+To write one token, the chip reads all the weights once: 14.5 GB. The memory of this laptop delivers about 60 to 80 GB a second, so four to six such readings. So a plain model can't write much faster than memory speed divided by file size, whatever the chip can compute. There are exactly three ways out:
 
 1. **Waste nothing around the reading.** Compute while the next weights are already on their way.
 2. **Get several tokens out of one reading.** A small helper guesses, the big model checks all guesses in one round.

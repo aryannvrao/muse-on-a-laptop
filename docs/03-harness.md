@@ -9,7 +9,7 @@ Most agent programs are written for fast models in a data centre. Here the model
 - **Fewer words beat everything else.** Every sentence the model doesn't write is time saved.
 - **The history only grows at the end.** Then nothing has to be read twice.
 - **Tool results are short**, about 1,300 tokens, with the full text in a file.
-- **Rules are few.** Four extra rules were tested in a fair exam. None made the model solve more, two probably cost almost 2 points. Its instructions are deliberately short.
+- **Rules are few.** Nine small ideas, most of them extra rules, were tested in the same 240 runs. None was shown to help, two probably cost almost 2 points. Its instructions are deliberately short.
 - **The program checks, not the model.** Did a test run after the last change? Do the files named in the task exist? Did the last command fail?
 
 ## What it can do
