@@ -141,7 +141,10 @@ Notes: [home school](../notes/04-inventions/17-home-school.md), [nodding teacher
 ## 30 December: where it stands
 
 - The first school night failed because of a mistake in the program that starts the steps: one step waited for a mark that never came. Nine hours of the laptop were lost. Now every step has its own end time.
+- **The first real use of the new window** showed three things no test had seen. The "Answer now" button existed but was invisible with the installed engine. The model wrote a whole answer again after a look-up that only confirmed it. And with the open book the same question about a folder took 7 seconds instead of 84 (one question; the fair average is 3 times as fast). The first two are repaired, the new version is in daily use.
+- **The rehearsal that saved the night.** Before the big model got its first lesson at home, the whole lesson was rehearsed with six short thoughts. Everything ran, and the final verdict was nonsense: words "2.6 times e likelier" after two tiny steps, chances above 1. The reason was the graphics chip: a small result that is read back right after it was computed can still hold old numbers. A test of 15 lines shows it 20 times out of 20 ([check_chip.py](../training/home-school/check_chip.py)). With one driver setting it never happens, and nothing gets slower. Without the rehearsal we would have believed whatever number the night produced.
+- **The first real lesson** of the big model started that evening at 21:00. What it brought is not known yet.
 - A test with a small model is half done. It asks whether the new way of teaching (praise and blame after every passage instead of one mark for the whole thought) makes a model better *beyond* handing in on time.
-- If it does, the big model gets the same lessons, at home and on free cards. If not, the lessons change, not the wording of the result.
+- If it does, the big model gets more of these lessons, at home and on free cards. If not, the lessons change, not the wording of the result.
 
 What comes next: [07-open-questions.md](07-open-questions.md).

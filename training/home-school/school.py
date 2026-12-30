@@ -65,9 +65,9 @@ def look(net, add, old, L, flight): return [y for p in packs(L, flight) for y in
 
 def evidence(L, before, after, critic, O, lam):
     """Held-back thoughts, with the nods as they were BEFORE: did good passages become likelier than bad ones? -> per problem; also how much likelier the thoughts became, and V before and after"""
-    by, drift, V = collections.defaultdict(list), [], []
+    by, drift, V = collections.defaultdict(list), [], []      # a word counts at most 2: about one in 3,000 stands on a knife's edge and jumps by 17 at the slightest change, that must not decide
     for x, (c0, p0), (c1, p1) in zip(L, before, after):
-        v0, v1 = values(x, p0), values(x, p1); w = torch.tensor(spread(x, nods(critic(v0, O[x["id"], x["take"]], x["room"], x["right"]), lam))); d = c1 - c0; by[x["id"]].append(float((w * d).sum())); drift.append(float(d.mean())); V.append((mean(v0), mean(v1)))
+        v0, v1 = values(x, p0), values(x, p1); w = torch.tensor(spread(x, nods(critic(v0, O[x["id"], x["take"]], x["room"], x["right"]), lam))); d = (c1 - c0).clamp(-2, 2); by[x["id"]].append(float((w * d).sum())); drift.append(float(d.mean())); V.append((mean(v0), mean(v1)))
     E = [mean(v) for v in by.values()]; m = mean(E); sd = (sum((e - m) ** 2 for e in E) / max(1, len(E) - 1)) ** .5; return dict(evidence=round(m, 4), t=round(m / (sd / len(E) ** .5 + 1e-12), 2), problems=len(E), positive=sum(e > 0 for e in E), drift=round(mean(drift), 5), chance=[round(mean([a for a, _ in V]), 4), round(mean([b for _, b in V]), 4)])
 
 

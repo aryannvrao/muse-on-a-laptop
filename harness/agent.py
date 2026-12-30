@@ -87,6 +87,7 @@ TOO_LONG = re.compile(r"exceed\w*[ _]\w*[ _]?context|context[ _]size", re.I)  # 
 WRITE = re.compile(r"\b(?:write|create|make|build|save|produce|generate|implement)\b", re.I)
 ENDS = re.compile(r"\b\d+ (?:passed|failed|passing|failing|errors?)\b|^(?:OK|FAILED)\b|^# (?:pass|fail) \d|^test result: |^(?:ok|FAIL)\t", re.M)  # the closing lines of pytest, unittest, node, cargo, go
 QUICK = 20  # seconds: tests that take longer are left to Muse
+FINE = re.compile(r"\W*(?:FINE\b|[Ff]ine[\s.,:-]*(?:https?://\S+)?\W*$)")  # Muse's reply when a look showed that its answer was right
 
 
 class Agent:
@@ -97,6 +98,7 @@ class Agent:
         self.auto = retest       # run the known tests by itself after a change?
         self.tests = None        # [test command, its folder] of this conversation, False: too slow or unclear
         self.red = ""            # how the tests failed last time
+        self.hurry = False       # "Answer now" was pressed in this turn
         self.inbox = []          # what the user wrote while Muse was working
         self.stop = threading.Event()
         self.reader, self.peek = 0, None  # the lane that looks into long thoughts (0: none), and the look-in that runs now
@@ -251,6 +253,7 @@ class Agent:
     def ask(self, text):
         t0, s = time.time(), self.stats
         self.stop.clear()
+        self.hurry = False
         self.repair()
         first = len(self.messages) <= 3 and not self.intro  # 3: the folder was read in advance (book.py)
         if first:
@@ -259,7 +262,7 @@ class Agent:
         self.tools.unchecked, self.tools.changed, self.tools.last_exit = [], [], None
         self.tools.since, self.tools.hinted = len(self.tools.backups), set()
         self.add({"role": "user", "content": f"{self.intro}\n\n{text}" if first or self.turn == 1 else text})
-        steps, checked, empty, told, late = 0, 0, 0, set(), 0
+        steps, checked, empty, told, late, kept = 0, 0, 0, set(), 0, None
         while True:
             if self.used > self.context - min(self.context * 0.5, 48000) and getattr(self.engine, "can_cut", False):
                 self.forget()
@@ -293,15 +296,20 @@ class Agent:
             if not calls and self.hear():
                 continue
             if not calls:
+                if kept and FINE.match(m["content"]) and len(m["content"]) < 400:  # the look changed nothing: the answer is not written a second time
+                    source = re.search(r"https?://[^\s)\]>]+", m["content"])
+                    return self.done(kept + (f"\n\nLooked up: {source[0]}" if source else ""), "done", t0)
                 if self.plain or not self.checks or checked >= 2:
                     return self.done(m["content"], "done", t0)
-                problem = self.unfinished(m["content"], checked) or self.doubts(m["content"], r["timings"].get("unsure"), checked)
+                work = self.unfinished(m["content"], checked)
+                problem = work or self.doubts(m["content"], r["timings"].get("unsure"), checked)
                 if not problem or late > 1:
                     return self.done(m["content"], "done", t0)
                 checked += 1
                 s["checks"] += 1
                 self.on("note", "checking before the end: " + problem.split("\n")[0][:110])
-                self.add({"role": "user", "content": f"[automatic reminder, not a test of you] {problem}\nYou still have the files above, so don't print them again. If something is wrong, fix it. Then write your full final answer to the user again."})
+                kept = None if work else m["content"]
+                self.add({"role": "user", "content": f"[automatic reminder, not a test of you] {problem}" + ("\nYou still have the files above, so don't print them again. If something is wrong, fix it. Then write your full final answer to the user again." if work else "")})
                 continue
             had = len(self.tools.backups)
             results = self.run_calls(calls)
@@ -464,13 +472,13 @@ class Agent:
 
     def doubts(self, answer, unsure, round_):
         """Names and numbers in the answer that were a close call while Muse wrote them: worth one look on the web."""
-        if round_ or not unsure or not any(s["function"]["name"] == "web" for s in self.specs):
+        if round_ or self.hurry or not unsure or not any(s["function"]["name"] == "web" for s in self.specs):
             return None
         turn = self.messages[self.turn:]
         if any(ALIAS.get(c["function"]["name"], c["function"]["name"]) in ("web", "read", "bash", "search") for m in turn for c in m.get("tool_calls") or []):
             return None  # it did look something up
         found = close_calls(answer, unsure)
-        return f"Before the user sees this: you were not sure about {found}. Look that up with one web call (a full question). Then write the whole answer again, corrected if needed, with the address you used." if found else None
+        return f"Before the user sees this: you were not sure about {found}. If that is only an example or beside the point, reply with the one word FINE. Otherwise look it up with one web call (a full question). If your answer was right, reply only with FINE and the address you used. If not, write the whole answer again, corrected, with the address." if found else None
 
     def exists(self, name):
         root = self.tools.root

@@ -2,6 +2,8 @@
 One step: forwards through all layers, keeping only what goes INTO each; the loss; then from the last layer back to the first, each computed once more, handing its share of the blame down.
 So never more than one layer is unpacked, and a few GB are enough. Only the add-on (LoRA) changes. The formulas are those of muse_cpu.py, which was checked against the real engine.
 A text is {"ids": [...], "from": first word that is scored, "probes": [[place, [words]], ...]}; a probe is a short branch that sees the text up to its place (for "what would you answer now?")."""
+import os
+for k in ("UR_L0_SERIALIZE", "ZE_SERIALIZE"): os.environ.setdefault(k, "2")      # before the chip is touched: every command waits for the one before. Without it a small result that is read back at once can be stale (torch 2.16, driver 1.18, Arc 140T; found on 30 December by log chances of +22; no slower)
 import functools, math, os, shutil, struct, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -228,7 +230,9 @@ def step(net, add, texts, weigh, much=1., old={}):
         spots.append(torch.tensor(i, device=dev)); want.append(torch.tensor(w, device=dev)); cut.append(c)
 
     def chance(h, w): y = F.linear(norm(F.pad(h, (0, 0, 0, 256 - len(w))), last, s.eps).to(table.dtype), table)[:len(w)].float(); y = s.soft * torch.tanh(y * (s.times / s.soft)) if s.soft else y; return torch.log_softmax(y, -1).gather(1, w[:, None])[:, 0]
-    with torch.no_grad(): said = [torch.cat([chance(x[i], v) for i, v in zip(at.split(256), w.split(256))]).cpu().split(c) for x, at, w, c in zip(X, spots, want, cut)]
+    with torch.no_grad(): said = [torch.cat([chance(x[i], v) for i, v in zip(at.split(256), w.split(256))]) for x, at, w in zip(X, spots, want)]
+    if "xpu" in str(dev): torch.xpu.synchronize()
+    said = [v.cpu().split(c) for v, c in zip(said, cut)]; top = max(float(v.max()) for c in said for v in c if len(v)); assert top < 1e-2, f"the chip gave a chance above 1 (log {top:.2f})"
     said = [(c[0], list(c[1:])) for c in said]; t1 = time.time()
     if not weigh: return said, t1 - t0, 0.
     G, M = [], [torch.as_tensor(m, dtype=torch.float32) for m in weigh(said)]; go = [bool(m.any()) for m in M]

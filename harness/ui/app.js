@@ -190,8 +190,7 @@ function details(e) {
 const stood = l => l.same ? `the same ${l.same + 1} times in a row` : "new, may still change";
 const peek = looks => {  // what Muse would answer now, while it is still thinking
   const l = looks[looks.length - 1], part = x => { const i = el("i", { title: `After ${x.n.toLocaleString()} words: ${x.line} (${stood(x)})` }); i.style.height = `${Math.min(100, 20 * (x.same + 1))}%`; return i; };
-  return el("div", { className: "peek" }, el("span", { className: "dial" }, looks.slice(-16).map(part)), el("span", {}, "Would answer now: ", el("b", { textContent: l.line }), " ", el("small", { textContent: stood(l) })),
-    el("button", { className: "quiet", textContent: "Answer now", title: "Muse stops thinking and answers with what it has", onclick: () => safely(post)("enough", { id: app.chat.id }) }));
+  return el("div", { className: "peek" }, el("span", { className: "dial" }, looks.slice(-16).map(part)), el("span", {}, "Would answer now: ", el("b", { textContent: l.line }), " ", el("small", { textContent: stood(l) })));
 };
 const draw = {
   user: e => el("div", { className: "user" }, e.text, e.via && el("span", { className: "files", textContent: "From your phone" }), e.files?.length ? el("span", { className: "files", textContent: `Attached: ${e.files.join(", ")}` }) : "",
@@ -239,7 +238,7 @@ const draw = {
 function drawStatus() {
   const s = app.status, busy = s.state !== "idle", need = busy && s.activity === "waiting for you";
   $("activity").textContent = busy ? `${s.activity || "working"}${/for you$/.test(s.activity) ? "" : "…"}` : "";
-  $("stop").hidden = !busy; $("send").textContent = busy ? "Add" : "Send";
+  $("stop").hidden = !busy; $("enough").hidden = !busy || s.activity !== "thinking"; $("send").textContent = busy ? "Add" : "Send";
   $("text").placeholder = busy ? "Add something while Muse works" : "What should Muse do?  @ names a file, / a saved instruction";
   $("mode").value = s.mode; $("think").value = s.think; $("mode").title = app.state.modes[s.mode];
   const part = s.speed.used / s.context; $("meter").hidden = !s.speed.used; $("meter").title = `${s.speed.used.toLocaleString()} of ${s.context.toLocaleString()} tokens of memory used. Muse shortens the conversation by itself before it is full.`;
@@ -304,6 +303,7 @@ const send = safely(async () => {
 });
 $("composer").onsubmit = e => { e.preventDefault(); send(); };
 $("stop").onclick = () => safely(post)("stop", { id: app.chat.id });
+$("enough").onclick = () => safely(post)("enough", { id: app.chat.id });
 $("mode").onchange = e => safely(post)("set", { id: app.chat.id, mode: e.target.value });
 $("think").onchange = e => safely(post)("set", { id: app.chat.id, think: e.target.value });
 

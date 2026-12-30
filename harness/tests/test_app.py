@@ -445,6 +445,20 @@ def test_the_window_shows_what_muse_would_answer_now(w, tmp_path, monkeypatch):
     assert thought["text"].startswith("Let me see. Still 998.") and len(thought["looks"]) == 2 and [e["text"] for e in s["events"] if e["k"] == "text"] == ["It is 998."]
 
 
+
+def test_a_confirmed_answer_stands_whole_in_the_window_and_on_the_phone(w, tmp_path, monkeypatch):
+    import agent
+    monkeypatch.setattr(agent.Agent, "doubts", lambda self, answer, unsure, round_: None if round_ or self.hurry else "You were not sure about the name.")
+    sid = w.post("new", folder=str(tmp_path))["id"]; Fake.script[:] = ["Anna Keller built it.", "FINE https://x.example/k"]
+    w.post("send", id=sid, text="Who built the bridge?", files=[]); s = w.finished(sid); whole = "Anna Keller built it.\n\nLooked up: https://x.example/k"
+    assert [e["text"] for e in s["events"] if e["k"] == "text"] == ["Anna Keller built it.", whole] and w.a.remote.result(w.a.sessions[sid]) == whole
+
+    def pressed(messages):
+        w.post("enough", id=sid); return "Anna Keller."
+    n = len(Fake.seen); Fake.script[:] = [pressed]; w.post("send", id=sid, text="Again, who?", files=[])
+    w.until(sid, lambda s: s["status"]["state"] == "idle" and s["events"][-1]["k"] == "done" and len(Fake.seen) > n)
+    assert len(Fake.seen) == n + 1      # "Answer now" means now: no second look
+
 def test_no_looks_with_an_engine_that_would_read_everything_again(w, tmp_path, monkeypatch):
     monkeypatch.setattr(eng, "V26", False); seen = []; sid = w.post("new", folder=str(tmp_path))["id"]; Fake.script[:] = [lambda messages: seen.append(w.a.sessions[sid].agent.reader) or "Done."]
     w.post("send", id=sid, text="How many?", files=[]); w.finished(sid); assert seen == [0]

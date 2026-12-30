@@ -13,6 +13,8 @@ The user: (…). One line per idea, best expected value first. Every mark is fix
 
 **What an exam can see [C, from the ladder's real spread, 57 problems = 4.0 points standard error]:** true gain 3 / 5 / 10 points is proven with 57 problems in 11 / 24 / 70%, with 80 in 14 / 31 / 84%, with 156 in 23 / 54 / 98%. "+3 or more" appears by luck in 23% with 57 problems.
 
+**From Saturday 2 January, 05:30 (45 free card hours on Kaggle):** first the race of four on fresh problems with a last call on both sides (row 37), if 47w has not answered it before; the notebook is to be prepared on 1 January. Then, only if 53 or 54 says yes, home school on the two T4 cards.
+
 ## What the tests must fix
 [M] Muse's failures on hard problems are mostly not wrong thoughts but unfinished ones: 75 of 115 answers on the ladder were cut off at 16,000 words; of the finished ones nearly all are right.
 
@@ -90,6 +92,8 @@ Why 1 comes first [S]: Solvita ([2605.15301](https://arxiv.org/pdf/2605.15301)),
 | 19 | Melting the add-ons into the file | exam as good as today | proof done |
 
 ## Not worth a card (today's reading)
+
+- 30 December: **training "I don't know"** (at most +1 index point; the sentence "If you are not sure, answer only: I don't know." already takes invented answers from 93.6 to 11.3%). **A stronger open model as teacher** (none below 40B is stronger than Muse). **Another 4-bit file** (Magnitude EQ4: KL .031, ours .024). **Full-precision Muse as teacher of the squeezed one**: at most 2.4 points to win back, needs a big card and the 59 GB original; look again only when training is proven.
 - **Letting Muse merge several answers without tests:** [S] HeavySkill ([2605.02396](https://arxiv.org/pdf/2605.02396)), LiveCodeBench: average of single tries against merged answer 69.7 -> 69.2 (GPT-OSS-20B), 81.0 -> 81.3 (GLM 4.6), 81.2 -> 83.7 (Kimi K2). Hardly any gain in code. Fits our own dead ideas "voting" and "fusing repairs". The machine must decide.
 - **Handing over is not free:** [S] [2609.03436](https://arxiv.org/pdf/2609.03436): with equal words, going on with one's own thoughts beat starting afresh in 9 of 9 cases. So 2 must show that short notes keep enough of that value.
 

@@ -33,6 +33,8 @@ Training normally needs the whole model in memory, several times over. Home scho
 
 The trick is known in parts: keeping only the inputs of each layer is ordinary gradient checkpointing, and running a model layer by layer from the disk is known for answering. What makes it practical here: the trainer reads the very file that answers questions at home. So the add-on fits exactly, and the check is simple. Both programs must give the same probabilities, and they do within .02 to .04 per word.
 
+**A trap on the way.** On the Intel chip a small result that is read back at once can be stale: 20 of 20 wrong in [check_chip.py](../training/home-school/check_chip.py). It showed up as chances above 1. The repair is one driver setting (`UR_L0_SERIALIZE=2`), a wait before reading, and an alarm that stops the program when a chance is impossible. Since then the same thought read twice gives the same numbers to the last digit, and so does the same learning step.
+
 At 35 words a second a night gives roughly a million words. That is little. So every word has to teach something, which leads to the next idea.
 
 ## The nodding teacher

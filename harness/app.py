@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import desk, safety
 import engine as eng
 eng.LANES = int(os.environ.get("MUSE_LANES") or 4)  # the app writes several files and runs helpers at the same time
-from agent import Agent
+from agent import FINE, Agent
 from extra import Extra
 from job import program
 from lessons import Lessons
@@ -337,7 +337,9 @@ class Session:
             if got:
                 app.busy.release()
                 app.keep_later()
-            s = a.stats
+            s, last = a.stats, next((e for e in reversed(self.events) if e["k"] == "text"), None)
+            if r and r["how"] == "done" and last and FINE.match(last["text"]) and len(last["text"]) < 400 and r["answer"] != last["text"].strip():
+                self.change(last, text=r["answer"])  # the window and the phone show the whole answer, without Muse writing it again
             self.add("done", how=r["how"] if r else "stopped", seconds=round(r["seconds"]) if r else 0, note=r["answer"] if r and r["how"] in ("empty", "time") else "",
                      speed=round(s["written"] / s["model_s"], 1) if s["model_s"] else 0, basis=self.basis())
             if r and r["how"] == "done" and s["shortened"] == before["shortened"] and s["written"] - before["written"] >= WORTH:  # after shortening, the start of the job is no longer there without its solution
@@ -840,6 +842,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def post_enough(self, d):
         a = self.app.get(d["id"]).agent
+        if a:
+            a.hurry = True
         return {"ended": bool(a and a.engine.end_thought())}
 
     def post_answer(self, d):

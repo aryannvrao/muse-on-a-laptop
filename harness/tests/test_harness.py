@@ -210,6 +210,31 @@ def test_a_doubtful_name_is_looked_up(t, monkeypatch):
     assert a.ask("How is the weather in the story?")["checks"] == 0
 
 
+
+def test_a_confirmed_answer_is_not_written_again(t, monkeypatch):
+    import agent as ag
+    text, unsure = "The bridge was designed by Anna Keller.", [["The bridge was designed by Anna", " Kel", 0.2]]
+    monkeypatch.setattr(t, "web", lambda query, find=None: "[information] Anna Keller")
+    for reply, end in (("FINE https://x.example/keller", "\n\nLooked up: https://x.example/keller"), ("fine.", ""), ("**FINE**", "")):
+        a, e = agent(t, text, [("web", {"query": "Who designed the bridge?"})], reply)
+        e.unsure = unsure
+        assert a.ask("Who designed the bridge?")["answer"] == text + end and "FINE" in e.seen[1][-1]["content"] and "full final answer" not in e.seen[1][-1]["content"]
+    a, e = agent(t, text, "Fine art bridges were her subject: it was Eva Moser.")
+    e.unsure = unsure
+    assert "Moser" in a.ask("Who designed the bridge?")["answer"]
+    a, e = agent(t, "FINE")
+    assert a.ask("Say FINE")["answer"] == "FINE"
+
+
+def test_answer_now_means_now(t):
+    a, e = agent(t, "The bridge was designed by Anna Keller.")
+    e.unsure, chat = [["The bridge was designed by Anna", " Kel", 0.2]], e.chat
+    e.chat = lambda *x, **k: (setattr(a, "hurry", True), chat(*x, **k))[1]      # the button, pressed while Muse thinks
+    assert a.ask("Who designed the bridge?")["checks"] == 0 and len(e.seen) == 1
+    e.turns, e.chat = ["It was Anna Keller.", "FINE"], chat
+    e.unsure = [["It was Anna", " Kel", 0.2]]
+    assert a.ask("Who?")["checks"] == 2 - 1      # only for the turn in which it was pressed
+
 def test_going_in_circles(t):
     (t.root / "a.txt").write_text("word " * 200)
     a, e = agent(t, *[[("read", {"path": "a.txt"})]] * 4, "ok")

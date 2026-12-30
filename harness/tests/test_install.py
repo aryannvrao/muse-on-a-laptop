@@ -16,3 +16,9 @@ def test_no_part_is_missing():
 
 
 def test_every_part_exists(): assert all((N / p).exists() for p in install.PARTS)
+
+
+def test_answer_now_can_be_pressed_without_live_looks():
+    """The button once stood only inside the live looks, which are off with the installed engine: nobody would ever have seen it."""
+    page, script = (N / "ui/index.html").read_text("utf-8"), (N / "ui/app.js").read_text("utf-8")
+    assert 'id="enough"' in page and '$("enough").onclick' in script and '$("enough").hidden = !busy' in script

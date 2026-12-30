@@ -415,12 +415,13 @@ class Remote:
 
     def result(self, s, last=None):
         """Muse's answer: what it wrote after its last tool, and what went wrong."""
-        out = []
+        out, said = [], False
         for e in reversed(self.run(s, last)):
-            if e["k"] in ("tool", "user"):
+            if e["k"] in ("tool", "user") or e["k"] == "note" and said:  # an answer before the last check is not repeated
                 break
             if e["k"] in ("text", "error") and e["text"].strip():
                 out.insert(0, e["text"].strip())
+                said = said or e["k"] == "text"
             elif e["k"] == "done" and e.get("note"):
                 out.insert(0, e["note"])
         return "\n\n".join(out)

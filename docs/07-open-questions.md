@@ -5,7 +5,7 @@ State of 30 December 2026.
 | Question | What decides it | State |
 |---|---|---|
 | Does praise after every passage teach *thinking*? | small model, at least 600 fresh puzzles, both sides asked at the limit | half done |
-| Does the big model learn anything at home? | first lesson: the learned add-on must raise the chance of right answers on held-back thoughts | next night |
+| Does the big model learn anything at home? | first lesson: the learned add-on must raise the chance of right answers on held-back thoughts | first lesson running since the evening of 30 December |
 | Does a second round of learning still gain something? | the rounds: at least 3 rounds, last against first kept version | waits for a mid-size card |
 | Does the race of four thoughts help in daily use? | fresh problems, last call on both sides | open |
 | Do four thoughts that hear each other solve more? | maths test, 3 of 8 pairs done | open |
