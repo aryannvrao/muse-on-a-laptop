@@ -124,7 +124,7 @@ def main(job):
         if not may_ask(): break
         before = running(); name = time.strftime("muse%m%d%H%M") + c.lower(); code, text = call("new", "-s", name, "--gpu", c, *["--high-mem"] * j["roomy"], wait=300)
         if code and "rejected" in text: code, text = call("new", "-s", name, "--gpu", c, wait=300)      # G4 with more memory was refused outright on 28 December
-        if code: say(c, "not given:", text.strip().replace("\n", " ")[-160:]); [give_back(a) for a in running() if a not in before]; name = None; continue
+        if code: say(c, "not given:", *re.findall(r"HTTP \d+", text)[:1], text.strip().replace("\n", " ")[-160:]); [give_back(a) for a in running() if a not in before]; name = None; continue
         code, text = call("exec", "-s", name, "-f", probe, "--timeout", 120); m = re.search(r"CARD (.+), (\d+)", text)
         if m and int(m[2]) >= j["memory"]: say(f"card: {m[1]}, {m[2]} MiB"); break
         say(f"asked for {c}, got", m[0][5:] if m else "no readable card", "-> back"); give_back(name); name = None

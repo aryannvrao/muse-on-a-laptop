@@ -104,4 +104,4 @@ The self-improving loop, the rules, the queue of tests and the log, newest entri
 | [Getting more out of 2 to 8 parallel tries](05-loop/11-combining-tries.md) | 1,268 |
 | [Muse: report of 28 December, 14:10](05-loop/12-report-28-december.md) | 744 |
 | [Test queue (28 December 2026, written 06:17)](05-loop/13-test-queue.md) | 4,283 |
-| [Log of the loop](05-loop/14-log.md) | 19,614 |
+| [Log of the loop](05-loop/14-log.md) | 19,724 |
