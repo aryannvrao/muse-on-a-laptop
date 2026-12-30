@@ -8,7 +8,7 @@ from pathlib import Path
 R = Path(__file__).resolve().parents[3]; sys.path[:0] = [str(R / "muse-harness"), str(R / "muse-harness/bench")]
 import engine as E, lanes as L, shift as S
 from job import Job
-QUIET, ROOM, LOW, STEP = 600, 17, 1.3, 15      # seconds without a key, GB free before the start, GB free while it runs, seconds between two looks
+QUIET, ROOM, LOW, STEP = 600, 17, float(os.environ.get("NIGHT_LOW", 1.3)), 15      # seconds without a key, GB free before the start, GB free while it runs, seconds between two looks
 
 
 def quiet():

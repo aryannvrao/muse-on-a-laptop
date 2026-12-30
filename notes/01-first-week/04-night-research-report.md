@@ -1,6 +1,6 @@
 # Night research for smarter Muse
 
-Second research run, night of 23 to 24 December 2026. The question: which *new* ideas could make one Muse on one laptop much smarter and faster? Nothing here repeats the eight ideas of the [first report](New%20ideas%20for%20smarter%20Muse.md).
+Second research run, night of 23 to 24 December 2026. The question: which *new* ideas could make one Muse on one laptop much smarter and faster? Nothing here repeats the eight ideas of the [first report](02-new-ideas-report.md).
 
 Every number carries a mark: **[M]** measured on Muse, or calculated from Muse's real files. **[A]** the authors' own claim about other models. **[G]** my guess.
 
