@@ -59,7 +59,7 @@ Several helpers at once: engine, training, inventor, critic. The board is their 
 | [Plan: getting the most out of what we have (25 December 2026)](03-team/15-resource-plan.md) | 504 |
 | [Handover: compare, old against new version of a changed Python function (25 December)](03-team/16-compare-handover.md) | 1,029 |
 
-## One page per idea (25 to 29 December)
+## One page per idea (25 to 30 December)
 
 Why it should work, who had it before, its marks, the strongest objection, the result.
 
@@ -76,14 +76,15 @@ Why it should work, who had it before, its marks, the strongest objection, the r
 | [The knowing clock (28 December 2026, loop round 1 of 15)](04-inventions/09-knowing-clock.md) | 1,053 |
 | [The key points, it never writes (28 December 2026, loop round 2 of 15)](04-inventions/10-key-points.md) | 919 |
 | [Which link breaks? (28 December, loop round 4)](04-inventions/11-which-link-breaks.md) | 696 |
-| [The race of thoughts (28 December, loop round 5)](04-inventions/12-race-of-thoughts.md) | 762 |
-| [The lab inside the thought (28 December, loop round 6)](04-inventions/13-lab-in-the-thought.md) | 901 |
+| [The race of thoughts (28 December, loop round 5)](04-inventions/12-race-of-thoughts.md) | 805 |
+| [The lab inside the thought (28 December, loop round 6)](04-inventions/13-lab-in-the-thought.md) | 953 |
 | [The last call: nobody fails unasked (28 December 2026, round 9)](04-inventions/14-last-call.md) | 712 |
 | [The mind reader (29 December 2026, round 12)](04-inventions/15-mind-reader.md) | 1,463 |
 | [Doubt as a switch (29 December 2026, loop round 13)](04-inventions/16-doubt.md) | 774 |
 | [HOME SCHOOL (round 14, 29 December, written 18:38, before the first measurement)](04-inventions/17-home-school.md) | 630 |
 | [THE NODDING TEACHER (round 15, 29 December, marks written 19:15, before the first thought was learned from)](04-inventions/18-nodding-teacher.md) | 648 |
 | [THE ROUNDS: a loop that improves itself, with something new in every round (29 December, marks written 20:45, ](04-inventions/19-rounds.md) | 593 |
+| [Idea 73: the size ladder (30 December 2026, 23:25; an idea with a first hint, nothing proven)](04-inventions/20-size-ladder.md) | 418 |
 
 ## The loop (27 to 30 December)
 
@@ -103,5 +104,5 @@ The self-improving loop, the rules, the queue of tests and the log, newest entri
 | [Learning without training: better instructions, playbooks and skills for a 30B model](05-loop/10-learning-without-training.md) | 1,325 |
 | [Getting more out of 2 to 8 parallel tries](05-loop/11-combining-tries.md) | 1,268 |
 | [Muse: report of 28 December, 14:10](05-loop/12-report-28-december.md) | 744 |
-| [Test queue (28 December 2026, written 06:17)](05-loop/13-test-queue.md) | 4,283 |
-| [Log of the loop](05-loop/14-log.md) | 19,724 |
+| [Test queue (28 December 2026, written 06:17)](05-loop/13-test-queue.md) | 4,506 |
+| [Log of the loop](05-loop/14-log.md) | 22,320 |

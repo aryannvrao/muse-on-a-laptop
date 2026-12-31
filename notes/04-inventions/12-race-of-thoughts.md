@@ -4,6 +4,8 @@
 
 **Warning (29 December):** 67.3 against 77.9% compares thoughts that nobody asked for an answer at the limit. The app does ask. So the gain in the app is unknown and probably smaller; only race_check.py on fresh problems, with the last call on both sides, decides.
 
+**Fresh problems (30 December, last call on both sides, 3,000 words):** 29 problems: one thought 59.5%, first of two +3.7 (95% +0.3 to +7.8), first of four +2.6 (−3.4 to +8.6). The mark of +4 is not met. At 12,000 words not measured.
+
 ## What was wrong with the ideas so far
 All rounds looked for better lessons. But the recorded tries already show something that needs no lesson: **46 of 56 failures are thoughts that never end [M].** Such a failure shows itself. So if several thoughts run for the same problem, nobody has to judge: the first one that ends is nearly always right.
 We had thrown out relatives of this idea for good reasons: "voting among tries" and "a picking rule for repairs" are dead because a wrong repair looks like a right one. For long thinking that is not so, and there we had never looked.

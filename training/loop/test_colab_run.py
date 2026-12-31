@@ -1,5 +1,5 @@
 """The rented machine is always given back: tried with an invented tool, no network."""
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 import pytest
 import colab_run as C
@@ -8,14 +8,14 @@ F = os.environ["FAKE"]; S = json.load(open(F)); a = sys.argv[1:]; S["calls"].app
 if S["offline"] and c in ("sessions", "stop"): S["offline"] -= 1; out, code = "no network", 1
 elif c == "usage": out = S["usage"]
 elif c == "new":
-    card = a[a.index("--gpu") + 1]
+    card = a[a.index("--tpu" if "--tpu" in a else "--gpu") + 1]
     if card in S["refused"]: out, code = "Allocation refused", 1
     elif card in S["lost"]: S["running"] = "gpu-lost"; out, code = "timed out", 1
     elif "--high-mem" in a and card in S["small"]: out, code = "Backend rejected accelerator", 1
     else: S["running"] = a[2]; S["card"] = S["gives"].get(card, card)
 elif c == "sessions": out = f"[{S['running'] if S['running'] != 'gpu-lost' else '?'}] {'gpu-lost' if S['running'] == 'gpu-lost' else 'gpu-1'} | Hardware: G4 | Shape: x" if S["running"] else "[colab] No active sessions."
 elif c == "stop": S["running"] = None
-elif c == "exec" and "CARD" in open(a[4]).read(): out = "CARD " + {"G4": "RTX PRO 6000, 97887", "A100": "A100, 81920", "L4": "L4, 23034"}[S["card"]]
+elif c == "exec" and "CARD" in open(a[4]).read(): out = "CARD " + {"G4": "RTX PRO 6000, 97887", "A100": "A100, 81920", "L4": "L4, 23034", "V6E1": "tpu TPU v6e, 31990"}[S["card"]]
 elif c == "exec" and S["running"] is None: out, code = "no such session", 1
 elif c == "exec":
     t = open(a[4]).read(); start = "STARTED" in t; S["starts" if start else "looks"] += 1; n = S["looks"]
@@ -31,7 +31,7 @@ json.dump(S, open(F, "w")); print(out); sys.exit(code)'''
 
 
 def go(tmp_path, monkeypatch, job={}, gap=0, **state):
-    (tmp_path / "fake.py").write_text(FAKE); f = tmp_path / "state.json"; f.write_text(json.dumps(dict(calls=[], running=None, card=None, usage="Balance: 173.2 compute units", refused=[], small=[], lost=[], gives={}, takes=0, run=0, upload=0, starts=0, looks=0, began=0, mute=0, cut=[], dies=0, gets=0, bad_gets=0, offline=0) | state)); monkeypatch.setenv("FAKE", str(f)); monkeypatch.setattr(C, "PAUSE", .05); monkeypatch.setattr(C, "ASKS", tmp_path / "asks.json"); monkeypatch.setattr(C, "GAP", gap); monkeypatch.setattr(C.time, "sleep", lambda s: None); monkeypatch.setattr(C, "TOOL", f"{sys.executable}|{tmp_path / 'fake.py'}")
+    monkeypatch.setattr(C, "LATE", 0); (tmp_path / "fake.py").write_text(FAKE); f = tmp_path / "state.json"; f.write_text(json.dumps(dict(calls=[], running=None, card=None, usage="Balance: 173.2 compute units", refused=[], small=[], lost=[], gives={}, takes=0, run=0, upload=0, starts=0, looks=0, began=0, mute=0, cut=[], dies=0, gets=0, bad_gets=0, offline=0) | state)); monkeypatch.setenv("FAKE", str(f)); monkeypatch.setattr(C, "PAUSE", .05); monkeypatch.setattr(C, "ASKS", tmp_path / "asks.json"); monkeypatch.setattr(C, "GAP", gap); monkeypatch.setattr(C.time, "sleep", lambda s: None); monkeypatch.setattr(C, "TOOL", f"{sys.executable}|{tmp_path / 'fake.py'}")
     code = C.main(dict(notebook="n.ipynb", units=20, minutes=80, up={"a": "/content/a"}, down={"/content/b": "b"}, log=str(tmp_path / "log.txt")) | job); s = json.loads(f.read_text()); return code, s, [a[0] for a in s["calls"]]
 
 
@@ -107,3 +107,18 @@ def test_the_users_word_gives_one_ask_and_no_more(tmp_path, monkeypatch):
     monkeypatch.setenv("MUSE_WORD", "1"); assert not C.may_ask()      # just asked: the word does not help
     now[0] += 7 * 3600; assert not C.may_ask(); monkeypatch.setenv("MUSE_WORD", "1"); assert C.may_ask() and not C.may_ask()      # used up
     now[0] += 3600; monkeypatch.setenv("MUSE_WORD", "1"); assert not C.may_ask()      # an hour later: no second one
+
+
+def test_tpu(tmp_path, monkeypatch):
+    code, s, calls = go(tmp_path, monkeypatch, job=dict(cards=["V6E1"], memory=30000)); new = next(c for c in s["calls"] if c[0] == "new"); assert code == 0 and s["running"] is None and new[3:] == ["--tpu", "V6E1"]
+
+
+def test_the_probe_finds_a_tpu_where_there_is_no_nvidia(tmp_path, monkeypatch, capsys):
+    import subprocess, types; seen = []
+    def run(a, **k): seen.append(a); return types.SimpleNamespace(stdout="tpu TPU v6e, 31990\n") if a[0] != "nvidia-smi" else (_ for _ in ()).throw(FileNotFoundError())
+    monkeypatch.setattr(subprocess, "run", run); exec(C.CARD, {}); assert capsys.readouterr().out == "CARD tpu TPU v6e, 31990\n"; compile(seen[1][2], "x", "exec")
+
+
+def test_workbench_files_go_to_the_machine_once(tmp_path, monkeypatch):
+    b = tmp_path / "bench"; b.mkdir(); (b / "01-a.py").write_text("print(1)"); (b / "02-b.py").write_text("print(2)"); old = time.time() - 60; [os.utime(p, (old, old)) for p in b.iterdir()]; monkeypatch.setattr(C, "PAUSE", .1)
+    code, s, calls = go(tmp_path, monkeypatch, takes=3, job=dict(bench=str(b), pause=.2)); up = [c[-1] for c in s["calls"] if c[0] == "upload"]; assert code == 0 and up.count("/content/bench/01-a.py") == 1 and up.count("/content/bench/02-b.py") == 1 and s["running"] is None

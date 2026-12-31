@@ -1,4 +1,4 @@
-# All 72 experiments
+# All 75 experiments
 
 Every idea that was tested or simulated, the dead ones included. This page is made by a script from the project's ledger, one line per idea.
 
@@ -8,10 +8,10 @@ The groups were made after the results were known. So the pattern below is somet
 
 | What the idea relies on | Tested | Works | Small test | Open | Dead |
 |---|---|---|---|---|---|
-| An outside check decides | 7 | 1 | 4 | 1 | 1 |
+| An outside check decides | 7 | 1 | 3 | 2 | 1 |
 | The engine and its memory | 13 | 6 | 0 | 0 | 7 |
-| Training and its material | 13 | 2 | 2 | 3 | 6 |
-| Instructions, notes and the program around the model | 14 | 3 | 0 | 5 | 6 |
+| Training and its material | 15 | 2 | 3 | 4 | 6 |
+| Instructions, notes and the program around the model | 15 | 3 | 0 | 5 | 7 |
 | Layers changed without training | 7 | 1 | 0 | 0 | 6 |
 | The model's own opinion or an inner signal decides | 13 | 0 | 0 | 1 | 12 |
 | More tries of the same model | 5 | 0 | 0 | 4 | 1 |
@@ -25,8 +25,8 @@ The groups were made after the results were known. So the pattern below is somet
 | showing the real error message | 38 -> 56% of failed tasks repaired | Works | catching | Muse |
 | old program as judge, inputs written by Muse | 49 of 49 planted slips, 0 of 24 false alarms; 67% of real human mistakes | Small test | catching | Muse |
 | second look at contradictions | 3 of 3 repaired, 0 of 20 spoiled (three different questions) | Small test | catching | Muse |
-| race of four thoughts | 67.3 -> 77.9% (+5.2 to +17.1) | Small test | finishing | recorded runs |
 | last call before the limit | 28 -> about 74% of the practice puzzles | Small test | finishing | small model |
+| race of four thoughts | recorded, without last call: 67.3 -> 77.9%; fresh problems with the last call on both sides (30 December, 29 problems, 3,000 words): first of two +3.7 (+0.3 to +7.8), first of four +2.6 (-3.4 to +8.6); the mark of +4 is not met | Open | finishing | Muse |
 | browse only when unsure: the chance of the answer decides whether something is looked up (52) | waits for a free laptop; 1,000 questions, marks fixed 29 December 17:20 | Open | other | Muse |
 | workbench (experiments between short rounds) | 67.5 against 68.1% | Dead | thinking | Muse |
 
@@ -56,9 +56,11 @@ The groups were made after the results were known. So the pattern below is somet
 | tools add-on | right tool use 69 -> 88% | Works | tools | Muse |
 | our own lessons (43d) | +17.3 (+7.2 to +26.6), right among finished 96 -> 97% | Small test | finishing | small model |
 | does training add thinking beyond the last call? (43f, same reader) | with the last call 71.6 -> 74.3%, +2.7 (-2.2 to +7.6); stopped at word 800: 61.8 -> 63.5%, +1.7 (-5.1 to +8.6); without +17.2 both times: it is handing in | Small test | finishing | small model |
+| look things up: two lines in the prompt, and security advisories, NVD, OWASP and Microsoft Learn as sources | 30 questions on facts and security: +13.3 points (-3.3 to +30.0), the mark was +15. Security 11 -> 14 of 14 right, 7.5 -> 1 look-ups, 235 -> 69 s. Rare facts 6 -> 7 of 16, because the search does not find the page. No needless look-up on 8 easy questions | Small test | tools | Muse |
 | LongHorizon add-on | contest +3.5 (-3.5 to +12.3), terminal 0.0 (-5 to +5) | Open | thinking | Muse |
-| the real Muse trained on the laptop, layer by layer from its 4-bit file (home school) | 35 words a second with 6.3 GB, same chances as the engine (.02 to .04 per word); effect on answers not measured yet | Open | thinking | Muse |
+| the real Muse trained on the laptop, layer by layer from its 4-bit file (home school) | 35 words a second with 6.3 GB, same chances as the engine (at most .001 apart). First night (30 December): 80 thoughts, 35 steps, 95 minutes: no gain to be seen on held-back problems (t = -1.65, better on 3 of 9), no harm either (+.006 per word). The repair for the chip was not in force in that lesson, but the error did not strike: its readings agreed with the independent engine to .001, while the broken test 53 was off by up to 1.000. So the verdict counts | Open | thinking | Muse |
 | the rounds: practise, take in something new, learn in two ways, keep the better one, go on | built and tested with an invented learner, not run yet | Open | thinking | small model |
+| the real Muse writes, learns and sits exams on ONE rented TPU chip, straight from the uncensored 4-bit file | code equal to the home trainer with four real layers and to itself in full precision; never run on a TPU: the first request (31 December 09:31) was cut off after 120 seconds by Google's own tool | Open | thinking | Muse |
 | Coder393 | 15% fewer words instead of the promised 37 | Dead | speed | Muse |
 | partial marks | -7 to +4% signal, needed +25% | Dead | thinking | simulation |
 | learning the strengths of add-ons | +0.2 to +2.3 | Dead | thinking | simulation |
@@ -84,6 +86,7 @@ The groups were made after the results were known. So the pattern below is somet
 | rule "examiner's list" | 14% later | Dead | thinking | Muse |
 | notes about a folder | 12% less time, needed 25% | Dead | speed | Muse |
 | looking up explanations by words | fitting in 10 to 15%, needed 30% | Dead | thinking | recorded runs |
+| a push to write a program after 600 words of thinking | 30 problems: one thought alone 60.0% right, pushed 43.3% (-16.7; -34.2 to +1.7) with a third of the words. The app as it is, first program only: 53.3%. A lower limit, because Muse may normally go on after the first program | Dead | finishing | Muse |
 
 ## Layers changed without training
 

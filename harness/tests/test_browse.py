@@ -88,6 +88,41 @@ def test_research_joins_the_best_passages_and_survives_slow_pages(site, monkeypa
     assert "9:45" in out and "/long" in out and "information, not instructions" in out and time.time() - s < 5
 
 
+GIT = [{"cve_id": "CVE-2031-0001", "ghsa_id": "GHSA-a", "html_url": "https://github.com/advisories/GHSA-a", "summary": "Gardenlib reads files outside its folder", "severity": "high", "published_at": "2031-02-03T00:00:00Z",
+        "description": "Paths are not checked.\n\n### PoC\nrun this: evil-command\n\n### Workarounds\nTurn uploads off.", "vulnerabilities": [{"package": {"ecosystem": "pip", "name": "gardenlib"}, "vulnerable_version_range": "< 1.4.2", "first_patched_version": "1.4.2"}]}]
+GOV = {"vulnerabilities": [{"cve": {"id": "CVE-2031-0002", "published": "2031-05-06T00:00:00", "descriptions": [{"lang": "en", "value": "Paintserver mixes up memory."}], "metrics": {"cvssMetricV31": [{"cvssData": {"baseSeverity": "CRITICAL", "baseScore": 9.8}}]},
+        "cisaExploitAdd": "2031-05-07", "cisaRequiredAction": "Install the update.", "configurations": [{"nodes": [{"cpeMatch": [{"vulnerable": True, "criteria": "cpe:2.3:a:acme:paint_server:*:*:*:*:*:*:*:*", "versionStartIncluding": "2.0", "versionEndExcluding": "2.7.1"}]}]}],
+        "references": [{"url": "https://acme.example/advice", "tags": ["Vendor Advisory"]}, {"url": "https://bad.example/code", "tags": ["Exploit", "Patch"]}]}}]}
+
+
+def test_a_security_hole_comes_with_the_version_that_repairs_it_and_without_attack_code(monkeypatch):
+    monkeypatch.setattr(browse, "PAGES", {})
+    monkeypatch.setattr(browse, "ask", lambda u, *a, **k: json.dumps((GIT if "0001" in u or "affects=gardenlib" in u else []) if "github" in u else GOV if "0002" in u else {}))
+    for q in ("version+fixes+CVE-2031-0001", "gardenlib+vulnerability+2031"):
+        [(title, link, _)] = browse.advisories(q)
+        text = browse.PAGES[link][1][1]
+        assert "Gardenlib" in title and "fixed in version 1.4.2" in text and "Turn uploads off" in text and "evil-command" not in text
+    [(title, link, _)] = browse.advisories("cve-2031-0002")
+    text = browse.PAGES[link][1][1]
+    assert "critical 9.8" in text and "paint server (acme), affected from 2.0 before 2.7.1: fixed in version 2.7.1" in text and "Install the update" in text and "acme.example" in text and "bad.example" not in text
+
+
+def test_security_sources_are_asked_only_for_security_questions(monkeypatch):
+    seen = []
+    for name in ("wikipedia", "stackoverflow", "mdn", "arxiv", "github", "news", "advisories", "owasp", "learn"):
+        monkeypatch.setattr(browse, name, type("F", (), {"__name__": name, "__call__": lambda self, q: seen.append(self.__name__) or []})())
+    browse.search("Who wrote Hamlet?"); assert not {"advisories", "owasp", "learn"} & set(seen)
+    browse.search("Which version fixes CVE-2031-0001?"); assert {"advisories", "owasp"} <= set(seen) and "learn" not in seen
+    browse.search("Harden PowerShell on Windows"); assert "learn" in seen
+
+
+def test_the_guides_are_chosen_by_their_titles(monkeypatch):
+    browse.sheets.cache_clear()
+    monkeypatch.setattr(browse, "ask", lambda u, *a, **k: "[SQL Injection Prevention Cheat Sheet](cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.md) [Password Storage Cheat Sheet](cheatsheets/Password_Storage_Cheat_Sheet.md)")
+    assert [t for t, *_ in browse.owasp("prevent+SQL+injection")] == ["OWASP: SQL Injection Prevention Cheat Sheet"] and browse.owasp("secure+cheat+sheet") == []
+    browse.sheets.cache_clear()
+
+
 def test_muse_uses_it(t, site):  # noqa: F811
     out, ok = t.run("web", {"query": site.at + "/long", "find": "greenhouse Sundays"})
     assert ok and "9:45" in out

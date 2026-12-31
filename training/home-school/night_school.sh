@@ -8,6 +8,7 @@ night() { L=$1; shift; python -X utf8 -u "$N" "$P/$L.log" "$(now)" "$U" --asked 
 for S in "$@"; do W=${S%%@*}; U=${S#*@}; echo "== $W, until $U at the latest, now $(now)"; M=$(( ($(date -d "$U" +%s) - $(date +%s)) / 60 )); [ $M -lt 0 ] && M=$((M + 1440))
 case $W in
 practice) night practice --room 19.5 -- python -X utf8 -u "$H/practice.py" "$P/tries.jsonl" "$M" 8 4 3000;;
+machine) SHOW=6 night machine --room 19.5 -- python -X utf8 -u "$H/machine.py" "$P/machine.jsonl" "$M";;
 proof) [ -e "$P/proof.done" ] || SHOW=12 night proof --room 17 --env PROOF=1 --env CAP=300 -- python -X utf8 -u "$H/small.py" "$P/proof" "$U";;
 lesson) [ -e "$P/$NAME.done" ] || night "$NAME" --room 13 -- "$HOME/.muse-tools/home-school/env/Scripts/python.exe" -X utf8 -u "$H/school.py" "$P/$NAME.json";;
 small) if [ ! -e "$P/proof.done" ]; then echo "   the proof failed, no small-model test"; elif [ ! -e "$P/small53.done" ]; then SHOW=16 night small53 --room 17 -- python -X utf8 -u "$H/small.py" "$P/small53" "$U"; fi;;

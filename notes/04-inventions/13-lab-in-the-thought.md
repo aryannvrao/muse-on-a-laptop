@@ -38,6 +38,7 @@ Both arms start from the same place of the same thought and have the same words 
 3. **With the race of thoughts:** the race helps on problems that Muse sometimes solves, the lab on those it never does [G].
 
 ## Outside
+- **Not new (found on 30 December):** START ([2503.04625](https://arxiv.org/abs/2503.04625)) does the same with a hint in the thought: 50.0 -> 56.7 on AIME 24 without training, 66.7 with training. CoRT ([2510.20342](https://arxiv.org/abs/2510.20342)): +4.3 points on average and 30% fewer words with 800 examples. A simpler form for the app is tested in training/home/machine.py.
 - OpenAI on o3 ([2502.06807](https://arxiv.org/abs/2502.06807)) [O]: trained with a machine, the model by itself wrote simple brute-force programs to check its fast ones.
 - One search found no test of a forced experiment at the moment of doubt. That is no proof that there is none.
 

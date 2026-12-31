@@ -20,8 +20,10 @@ Source: [`training/`](../training). Original notes: [training plan](../notes/03-
 | 27 Dec | Learning from the model's own runs in a terminal | too few pairs of right and wrong runs, kept for later |
 | 28 Dec | First loop on a rented A100: practise, learn, exam | the hard exam ran (18 of 57); the training itself waits for a card |
 | 29 Dec | Small model learns from its own thoughts | +17.3 points, **but only because it hands in on time**; +2.7 (−2.2 to +7.6) once both sides are asked at the limit |
-| 29 Dec | Home school: the big model on the laptop | runs with 35 words/s and 6.3 GB; no lesson finished yet |
+| 29 Dec | Home school: the big model on the laptop | runs with 35 words/s and 6.3 GB |
 | 30 Dec | Nodding teacher on a small model | half done |
+| 31 Dec | First lesson of the big model at home (80 thoughts, 95 minutes) | no gain on held-back problems (t = −1.65), no harm |
+| 31 Dec | The big model on one TPU chip (JAX, 4-bit): writes, learns, sits exams | written; same numbers as the trainer at home with four real layers; no TPU was free yet |
 
 ## How a 28-billion model learns with 6.3 GB
 

@@ -7,8 +7,8 @@ plain: the ordinary way for comparison, one mark for the whole thought (right or
 python school.py SETTINGS.json      goes on from OUT/state.pt after a stop"""
 import collections, json, math, random, sys, time
 from pathlib import Path
+import home      # before torch: it sets the repair for the chip, which the driver reads only while torch is loaded
 import torch
-import home
 FIXED = dict(old=str(Path.home() / ".muse-harness/add-on.gguf"), r=16, rate=1e-4, every=150, lam=.7, anchor=.05, flight=8000, minutes=240, seed=1, least=.03, save=25, hold=0, plain=False, model=None)
 say = lambda *a: print(">>", time.strftime("%H:%M"), *a, flush=True); mean = lambda v: sum(v) / max(1, len(v)); logit = lambda p: math.log(p / (1 - p))
 
@@ -51,6 +51,11 @@ def others(rows):
     by = collections.defaultdict(list); [by[r["id"]].append(r) for r in rows]; return {(r["id"], r["take"]): (sum(q["right"] for q in by[r["id"]] if q is not r) + .5) / len(by[r["id"]]) for r in rows}
 
 
+def disputed(R):
+    """Problems whose finished thoughts all agree on another number than the key: left out until somebody has checked the key (by 31 December 2 of 76 keys were wrong and 1 question had two readings)."""
+    by, key = collections.defaultdict(list), {r["id"]: r.get("answer") for r in R}; [by[r["id"]].append(r["said"]) for r in R if r.get("over") and "answer" in r]; return {i for i, v in by.items() if len(v) > 1 and len(set(v)) == 1 and v[0] != key[i]}
+
+
 def packs(L, flight):
     out, size = [[]], 0
     for x in L:
@@ -85,10 +90,10 @@ def write(path, old, add, much=1.):
 
 
 def main(s, net=None, old=None):
-    s = FIXED | s; out = Path(s["out"]); out.mkdir(parents=True, exist_ok=True); t0 = time.time(); R = [json.loads(l) for l in open(s["tries"], encoding="utf-8")]; signs = R[0]; assert signs["id"] == "signs"; full = collections.Counter(r["id"] for r in R[1:]); R = [r for r in R[1:] if full[r["id"]] > 1]; O = others(R)
+    s = FIXED | s; out = Path(s["out"]); out.mkdir(parents=True, exist_ok=True); t0 = time.time(); R = [json.loads(l) for l in open(s["tries"], encoding="utf-8")]; signs = R[0]; assert signs["id"] == "signs"; full = collections.Counter(r["id"] for r in R[1:]); R = [r for r in R[1:] if full[r["id"]] > 1]; odd = set() if s["model"] else disputed(R); R = [r for r in R if r["id"] not in odd]; O = others(R)
     back = set(list(dict.fromkeys(r["id"] for r in R))[s["hold"] - 1::s["hold"]]) if s["hold"] else {r["id"] for r in R if r["use"] == "held"}      # hold: every so many problems one is kept back
     L = [lesson(r, signs, s["every"]) for r in R]; held = [x for x in L if x["id"] in back]; learn = [x for x in L if x["id"] not in back]; random.Random(s["seed"]).shuffle(learn); net = net or ((home.Folder if Path(s["model"]).is_dir() else home.Small)(s["model"]) if s["model"] else home.Muse()); old = {} if s["model"] else home.installed(s["old"], net.dev, net.kind) if old is None else old; add = home.fresh_add_on(net.shape, s["r"], net.dev, s["seed"])
-    params = [p for v in add.values() for ab in v.values() for p in ab]; opt = torch.optim.AdamW(params, lr=s["rate"], weight_decay=0.); plan, critic, state, done, hist = packs(learn, s["flight"]), Critic(), out / "state.pt", 0, []; say(f"{len(learn)} thoughts to learn from in {len(plan)} steps, {len(held)} held back; right {mean([x['right'] for x in L]):.0%}")
+    params = [p for v in add.values() for ab in v.values() for p in ab]; opt = torch.optim.AdamW(params, lr=s["rate"], weight_decay=0.); plan, critic, state, done, hist = packs(learn, s["flight"]), Critic(), out / "state.pt", 0, []; say("left out, key in doubt:", *sorted(odd)) if odd else None; say(f"{len(learn)} thoughts to learn from in {len(plan)} steps, {len(held)} held back; right {mean([x['right'] for x in L]):.0%}")
     if state.exists(): z = torch.load(state, map_location="cpu", weights_only=False); [p.data.copy_(q) for p, q in zip(params, z["params"])]; opt.load_state_dict(z["opt"]); done, before, critic.X, critic.Y, critic.w, hist = (z[k] for k in ("done", "before", "X", "Y", "w", "hist")); say(f"goes on at step {done + 1}")
     else:
         before = look(net, {}, old, held, s["flight"]); same = [abs(math.exp(float(p[-1][-x["key"]:-1].sum())) - x["engine"]) for x, (_, p) in zip(held, before) if x["engine"] is not None]

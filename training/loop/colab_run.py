@@ -4,9 +4,15 @@ The notebook runs on the machine by itself; here we only read along. So a lost c
 Uses Google's own command line (google-colab-cli). The user signs in once by hand; this file never sees or reads the sign-in. Ends with 0 = done, 2 = no card free or no answer about the units, 3 = not enough units, 1 = failed."""
 import json, os, re, subprocess, sys, threading, time
 from pathlib import Path
-PRICE = {"A100": 13.1, "G4": 12.35, "L4": 2.73, "T4": 1.8, "H100": 25.}      # units an hour, highest seen (December 2026)
+PRICE = {"A100": 13.1, "G4": 12.35, "L4": 2.73, "T4": 1.8, "H100": 25., "V6E1": 4.5, "V5E1": 3.2}      # units an hour, highest seen (December 2026); V6E1 = TPU with 32 GB (a user measured 4.08 in July), V5E1 = 16 GB
 TOOL = os.environ.get("COLAB_TOOL") or str(Path.home() / ".muse-tools/colab/Scripts/colab.exe")
 ASKS, GAP, DAY = Path(__file__).with_name("asks.json"), 55, 8      # when we asked for a card; least minutes between two asks; most asks in 24 hours. 29 December: paying users were blocked from Colab after quick automatic repeats (colabtools 6455, 6482, 6552), and we had asked 123 times in a night
+CARD = """import subprocess, sys
+try: t = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout.strip()
+except FileNotFoundError: t = subprocess.run([sys.executable, "-c", "import jax; d = jax.devices()[0]; print(d.platform, d.device_kind + ',', (d.memory_stats() or {}).get('bytes_limit', 0) >> 20)"], capture_output=True, text=True).stdout.strip()
+print("CARD", t)
+"""      # a TPU is looked at by a program of its own, so that it is free again for the job
+LATE = 120      # after a request that was cut off: so many seconds later we look whether the machine came after all, and give it back
 PAUSE = 30      # seconds between two looks at a running job
 RUN = """import json, sys
 from IPython.core.interactiveshell import InteractiveShell
@@ -39,7 +45,7 @@ say = lambda *a: print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 def call(*a, wait=180, log=None):
     """One command of the tool -> (code, text). stdin is closed: if it wanted a sign-in, it fails instead of waiting."""
-    env = dict(os.environ, PYTHONUTF8="1", COLUMNS="200", NO_COLOR="1", COLAB_CLI_ASSIGN_RETRIES="0"); tool = TOOL.split("|")
+    env = dict(os.environ, PYTHONUTF8="1", COLUMNS="200", NO_COLOR="1", COLAB_CLI_ASSIGN_RETRIES="0", COLAB_CLI_REQUEST_TIMEOUT=str(max(120, wait - 60))); tool = TOOL.split("|")
     try:
         if log is None: r = subprocess.run([*tool, *map(str, a)], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=wait, env=env); return r.returncode, r.stdout + r.stderr
         with open(log, "a", encoding="utf-8") as h: return subprocess.run([*tool, *map(str, a)], stdin=subprocess.DEVNULL, stdout=h, stderr=subprocess.STDOUT, timeout=wait, env=env).returncode, ""
@@ -93,11 +99,21 @@ def fetch(name, there, here, late, tries=6):
     say("downloaded" if code == 0 else "download FAILED:", there, "" if code == 0 else text.strip()[-160:]); return code == 0
 
 
-def follow(name, file, log, late, down={}):
+def hand_in(name, bench, sent):
+    """Workbench: files that appear in the folder `bench` here go to /content/bench there; the notebook runs every .py of them, one after another, with everything still loaded. So a mistake costs minutes and not the rented machine."""
+    for p in sorted(Path(bench).glob("*")):
+        if p.is_file() and p.name not in sent and time.time() - p.stat().st_mtime > 2:
+            code, text = call("upload", "-s", name, p, "/content/bench/" + p.name, wait=900); say("handed in" if code == 0 else "not handed in yet:", p.name, "" if code == 0 else text.strip()[-120:])
+            if code: return      # keeps the order: the next look tries this file again
+            sent.add(p.name)
+
+
+def follow(name, file, log, late, down={}, bench=None, pause=None):
     """Reads along until the job on the machine has ended -> its exit code. Nobody else may use the machine meanwhile: two readers at once throw each other out.
     A line "FETCH /path/file" of the job brings that file home at once as early-NAME: what is home survives a machine that disappears later."""
-    n = lost = 0
+    n, lost, sent, pause = 0, 0, set(), pause or PAUSE
     while not late.is_set():
+        if bench: hand_in(name, bench, sent)
         r = tell(name, file, LOOK % n, "LOOK ", late, 1)
         if r is None:
             lost += 1
@@ -109,7 +125,7 @@ def follow(name, file, log, late, down={}):
             for there in dict.fromkeys(re.findall(r"^FETCH (\S+)$", part, re.M)): p = Path(down.get(there) or there.rsplit("/", 1)[-1]); fetch(name, there, p.with_name("early-" + p.name), late, 2)
             if size: continue
             if end: return int(end)
-        late.wait(PAUSE)
+        late.wait(pause)
     return 1
 
 
@@ -119,12 +135,12 @@ def main(job):
     if have is None: say("the balance cannot be read (signed in?), so nothing is started now:", text.strip()[-200:]); return 2
     cards = [c for c in j["cards"] if cost(c) <= j["units"] and have - cost(c) >= j["keep"]]; say(f"{have:.1f} units; possible within the limits: {cards or 'none'}")
     if not cards: return 3
-    probe = Path(j["log"]).with_suffix(".probe.py"); probe.write_text("import subprocess; print('CARD', subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], capture_output=True, text=True).stdout.strip())", "utf-8"); name = None
+    probe = Path(j["log"]).with_suffix(".probe.py"); probe.write_text(CARD, "utf-8"); name = None
     for c in cards:
         if not may_ask(): break
-        before = running(); name = time.strftime("muse%m%d%H%M") + c.lower(); code, text = call("new", "-s", name, "--gpu", c, *["--high-mem"] * j["roomy"], wait=300)
-        if code and "rejected" in text: code, text = call("new", "-s", name, "--gpu", c, wait=300)      # G4 with more memory was refused outright on 28 December
-        if code: say(c, "not given:", *re.findall(r"HTTP \d+", text)[:1], text.strip().replace("\n", " ")[-160:]); [give_back(a) for a in running() if a not in before]; name = None; continue
+        kind = "--tpu" if c[0] == "V" else "--gpu"; before = running(); name = time.strftime("muse%m%d%H%M") + c.lower(); code, text = call("new", "-s", name, kind, c, *["--high-mem"] * (j["roomy"] and c[0] != "V"), wait=900 if c[0] == "V" else 300)      # a TPU machine takes minutes to start; on 31 December the tool gave up after its own 120 seconds
+        if code and "rejected" in text: code, text = call("new", "-s", name, kind, c, wait=300)      # G4 with more memory was refused outright on 28 December
+        if code: say(c, "not given:", *re.findall(r"HTTP \d+", text)[:1], text.strip().replace("\n", " ")[-160:]); LATE and "timed out" in text and time.sleep(LATE); [give_back(a) for a in running() if a not in before]; name = None; continue
         code, text = call("exec", "-s", name, "-f", probe, "--timeout", 120); m = re.search(r"CARD (.+), (\d+)", text)
         if m and int(m[2]) >= j["memory"]: say(f"card: {m[1]}, {m[2]} MiB"); break
         say(f"asked for {c}, got", m[0][5:] if m else "no readable card", "-> back"); give_back(name); name = None
@@ -137,7 +153,7 @@ def main(job):
             if code: say("upload failed:", here, text.strip()[-160:]); return 1
         code, text = call("upload", "-s", name, j["notebook"], "/content/job.ipynb", wait=300)
         if code or tell(name, probe, START % (RUN, FUSE % (j["minutes"] * 60 + 600)), "STARTED", late) is None: say("the run could not be started:", text.strip()[-160:]); return 1
-        say(f"{len(j['up'])} files uploaded, the run has started"); code = follow(name, probe, j["log"], late, j["down"]); fine = code == 0; say("the run ended with code", code)
+        say(f"{len(j['up'])} files uploaded, the run has started"); code = follow(name, probe, j["log"], late, j["down"], j.get("bench"), j.get("pause")); fine = code == 0; say("the run ended with code", code)
         for there, here in j["down"].items():
             if late.is_set(): break
             fine &= fetch(name, there, here, late)

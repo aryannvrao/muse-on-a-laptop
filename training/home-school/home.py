@@ -2,7 +2,8 @@
 One step: forwards through all layers, keeping only what goes INTO each; the loss; then from the last layer back to the first, each computed once more, handing its share of the blame down.
 So never more than one layer is unpacked, and a few GB are enough. Only the add-on (LoRA) changes. The formulas are those of muse_cpu.py, which was checked against the real engine.
 A text is {"ids": [...], "from": first word that is scored, "probes": [[place, [words]], ...]}; a probe is a short branch that sees the text up to its place (for "what would you answer now?")."""
-import os
+import os, sys
+LATE = "torch" in sys.modules and os.environ.get("UR_L0_SERIALIZE") != "2"      # the driver reads the setting while torch is loaded, never again: set before torch 0 of 20 results are stale, set after it 20 of 20 (31 December; this had spoiled test 53)
 for k in ("UR_L0_SERIALIZE", "ZE_SERIALIZE"): os.environ.setdefault(k, "2")      # before the chip is touched: every command waits for the one before. Without it a small result that is read back at once can be stale (torch 2.16, driver 1.18, Arc 140T; found on 30 December by log chances of +22; no slower)
 import functools, math, os, shutil, struct, time
 from concurrent.futures import ThreadPoolExecutor
@@ -69,6 +70,7 @@ def unpack6(b, rows, cols, kind):
 class Muse:
     """The frozen numbers, one layer at a time. The next layer is fetched from the disk while this one is computed."""
     def __init__(s, path=FILE, dev="xpu", kind=torch.bfloat16):
+        assert not (LATE and str(dev).startswith("xpu")), "import home before torch, otherwise the chip hands back old numbers"
         s.path, s.dev, s.kind, s.T, s.shape = path, dev, kind, contents(path), Shape(); s.pairs = pairs_of_codes(dev, kind); s.pool, s.next, s.f = ThreadPoolExecutor(1), {}, open(path, "rb", buffering=0); s.waited = 0.
 
     def fetch(s, at, size):
@@ -102,6 +104,7 @@ class Muse:
 class Small:
     """A small Qwen3 from its 8-bit file, all of it unpacked in memory: the test bench for new ways of teaching. The same doors as Muse."""
     def __init__(s, path, dev="xpu", kind=torch.bfloat16):
+        assert not (LATE and str(dev).startswith("xpu")), "import home before torch, otherwise the chip hands back old numbers"
         s.dev, s.kind = dev, kind; s.T, K = contents(path, True); g = lambda k: K["qwen3." + k]; names = tuple(n for n in MATRICES if n != "attn_gate")
         s.shape = Shape(style="qwen3", layers=g("block_count"), wide=g("embedding_length"), inner=g("feed_forward_length"), heads=g("attention.head_count"), groups=g("attention.head_count_kv"), head=g("attention.key_length"), words=s.T["token_embd.weight"][0][1], soft=None, eps=g("attention.layer_norm_rms_epsilon"), base=g("rope.freq_base"), names=names)
         with open(path, "rb") as f: s.W = {n: s.read(f, *v) for n, v in s.T.items()}

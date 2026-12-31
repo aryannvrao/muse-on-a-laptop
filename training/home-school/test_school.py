@@ -6,6 +6,11 @@ sys.path.insert(0, str(Path(__file__).parent)); import home, school; from test_h
 from home import Shape
 
 
+def test_disputed():
+    r = lambda i, said, over=True, answer="7": dict(id=i, said=said, over=over, answer=answer)
+    assert school.disputed([r("a", "8"), r("a", "8"), r("a", "5", False), r("b", "8"), r("b", "9"), r("c", "8"), r("d", "7"), r("d", "7"), r("e", "8"), r("e", "8", False), r("f", "8"), r("f", "7")]) == {"a"}
+
+
 def test_nods():
     U = [.5, .5, .9, .4, 1.]; assert all(abs(a - b) < 1e-9 for a, b in zip(school.nods(U, 0.), [0, .4, -.5, .6])) and all(abs(a - (1 - u)) < 1e-9 for a, u in zip(school.nods(U, 1.), U)); x = {"ids": list(range(12)), "from": 4, "probes": [[3, []], [6, []], [11, []]]}; assert school.spread(x, [2., -1.]) == [2.] * 3 + [-1.] * 5
 

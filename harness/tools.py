@@ -24,7 +24,7 @@ SPECS = [
     spec("write", "Create a file or replace all of it.", {"path": S, "content": S}, ["path", "content"]),
     spec("compare", "Checks that a Python function still behaves as before: runs old and new version on hundreds of inputs. Use it instead of own tests.", {"path": S, "function": S, "calls": {**S, "description": "only if asked for: example calls"}}, ["path"]),
     spec("search", "Find a regular expression in file contents below a folder, or files by name.", {"pattern": S, "path": S, "files": {**S, "description": "only these files, e.g. *.py"}, "names": {**B, "description": "match file names instead of contents"}}, ["pattern"]),
-    spec("web", "Answer a question from the web: searches, reads the best pages and returns only the passages that fit, with their addresses. Or give an address to read that page or PDF.", {"query": {**S, "description": "the question with all important names and words, or an https:// address"}, "find": {**S, "description": "with an address: what you want to know from that page"}}, ["query"]),
+    spec("web", "Answer a question from the web: searches, reads the best pages and returns only the passages that fit, with their addresses. Knows security advisories too: name the CVE number, or the package. Or give an address to read that page or PDF.", {"query": {**S, "description": "the question with all important names and words, or an https:// address"}, "find": {**S, "description": "with an address: what you want to know from that page"}}, ["query"]),
 ]
 MORE = [
     spec("find_tools", "Find extra tools (browser, desktop control, reverse engineering, memory). Returns names and parameters.", {"query": S}, ["query"]),

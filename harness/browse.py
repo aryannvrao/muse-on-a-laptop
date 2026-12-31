@@ -2,7 +2,7 @@
 
 `python browse.py` is an MCP server for LM Studio with the tools web_research and web_page. The app uses the functions directly.
 `python browse.py "question"` prints what Muse would get."""
-import concurrent.futures, gzip, html, ipaddress, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+import concurrent.futures, functools, gzip, html, ipaddress, json, math, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 import docs
@@ -250,6 +250,82 @@ def news(q):  # stories of Hacker News: links to articles and announcements ever
     return [(x["title"], x["url"], f"{x['created_at'][:10]}, {x.get('points') or 0} points") for x in d.get("hits", []) if x.get("url")]
 
 
+# Security, only what protects: what is affected, which version repairs it, how to build and set things up safely.
+SECURITY = re.compile(r"\b(cve|cwe|ghsa|owasp|vulnerab\w*|advisor(y|ies)|secur\w*|harden\w*|mitigat\w*|exploit\w*|inject\w*|xss|csrf|ssrf|sanitiz\w*|malware|ransomware|phishing|password\w*|authent\w*|authoriz\w*|encrypt\w*|deseriali\w*)", re.I)
+MICROSOFT = re.compile(r"\b(windows|microsoft|powershell|azure|entra|defender|bitlocker|sharepoint|intune|hyper-v|wsl)\b", re.I)
+ATTACK = re.compile(r"^(?:#+\s*|\*\*)[^\n]*\b(?:poc|proof[ -]of[ -]concept|exploit\w*|reproduc\w*|payloads?)\b.*?(?=^(?:#+\s|\*\*)|\Z)", re.I | re.M | re.S)
+COMMON = set("latest newest recent new version versions fix fixed fixes repair patched package library critical high known issue bug update upgrade release released python npm pip java safe first affected affects".split())
+
+
+def hole(name, git, gov):
+    """One security hole as (title, address, short text); the whole text waits in PAGES. `git` is GitHub's entry, `gov` the one of the American list; one of them may be missing."""
+    git, gov, lines = git or {}, gov or {}, []
+    for v in git.get("vulnerabilities") or []:
+        fixed = v.get("first_patched_version")
+        lines.append(f"{v['package']['name']} ({v['package']['ecosystem']}), affected {v.get('vulnerable_version_range') or 'all versions'}: " + (f"fixed in version {fixed}" if fixed else "no fixed version listed"))
+    for m in [m for c in gov.get("configurations") or [] for k in c["nodes"] for m in k["cpeMatch"] if m["vulnerable"]] if not lines else []:
+        p, start, end, last = m["criteria"].split(":"), m.get("versionStartIncluding"), m.get("versionEndExcluding"), m.get("versionEndIncluding")
+        lines.append(f"{p[4].replace('_', ' ')} ({p[3]}), affected {f'from {start} ' if start else ''}" + (f"before {end}: fixed in version {end}" if end else f"up to {last}" if last else p[5].replace("*", "all versions")))
+    lines = list(dict.fromkeys(lines))
+    told = next((d["value"] for d in gov.get("descriptions") or [] if d["lang"] == "en"), "")
+    score = next((f"{m[0]['cvssData']['baseSeverity']} {m[0]['cvssData']['baseScore']}" for k, m in (gov.get("metrics") or {}).items() if k.startswith(("cvssMetricV3", "cvssMetricV4"))), git.get("severity") or "not rated").lower()
+    title = f"{name}: {git.get('summary') or told[:90]}"
+    text = [f"{name}, severity {score}, published {(git.get('nvd_published_at') or gov.get('published') or git.get('published_at') or '')[:10]}", "Affected and fixed versions:", *["- " + l for l in lines[:8]], *([f"- and {len(lines) - 8} more"] if len(lines) > 8 else [] if lines else ["- not listed"])]
+    if gov.get("cisaRequiredAction"):
+        text.append(f"Used in real attacks (CISA list since {gov.get('cisaExploitAdd')}). Required: {gov['cisaRequiredAction']}")
+    advice = [r["url"] for r in gov.get("references") or [] if {"Vendor Advisory", "Patch", "Mitigation"} & set(r.get("tags") or []) and not {"Exploit", "Broken Link"} & set(r.get("tags") or [])][:3]
+    text += ["Advice: " + " ".join(advice)] if advice else []
+    text += ["# Description", ATTACK.sub("", git.get("description") or "").strip()[:3000] or told]
+    link = f"https://nvd.nist.gov/vuln/detail/{name}" if name.startswith("CVE") else git["html_url"]
+    with LOCK:
+        PAGES[link] = time.time(), (title, "\n".join(text))
+    return title, link, "Security advisory with affected and fixed versions of " + ", ".join(sorted({l.split(" (")[0] for l in lines})[:4] or ["this product"]) + "."
+
+
+def advisories(q):
+    """Known security holes, by CVE number or by the name of a package."""
+    terms = [urllib.parse.unquote(w) for w in q.split("+")]
+    ids = [w.upper() for w in terms if re.fullmatch(r"CVE-\d{4}-\d{4,}", w, re.I)][:2]
+
+    def get(url):
+        try:
+            return json.loads(ask(url))
+        except (WebError, OSError, ValueError):
+            return None
+    if not ids:
+        names = [w for w in terms if re.fullmatch(r"[\w@./-]{2,}", w) and not w.isdigit() and w.lower() not in COMMON and not SECURITY.match(w)]
+        found = get(f"https://api.github.com/advisories?per_page=2&affects={urllib.parse.quote(','.join(names))}") if names else []
+        return [hole(g.get("cve_id") or g["ghsa_id"], g, None) for g in found or []]
+    pool = concurrent.futures.ThreadPoolExecutor(4)
+    asked = [(i, pool.submit(get, f"https://api.github.com/advisories?cve_id={i}"), pool.submit(get, f"https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={i}")) for i in ids]
+    out = []
+    for i, git, gov in asked:
+        git, gov = git.result() or [], (gov.result() or {}).get("vulnerabilities") or []
+        if git or gov:
+            out.append(hole(i, git[0] if git else None, gov[0]["cve"] if gov else None))
+    pool.shutdown(wait=False)
+    return out
+
+
+@functools.lru_cache(1)
+def sheets():
+    return re.findall(r"\[([^\]]+)\]\(cheatsheets/([\w.-]+)\.md\)", ask("https://raw.githubusercontent.com/OWASP/CheatSheetSeries/master/Index.md"))
+
+
+def owasp(q):
+    """How to build it safely: the guides of OWASP, chosen by their titles."""
+    plainly = {"cheat", "sheet", "security", "secure"}
+    want = set(words(urllib.parse.unquote(q.replace("+", " ")))) - plainly
+    found = sorted(((len(want & set(words(t))), -k) for k, (t, _) in enumerate(sheets())), reverse=True)[:2]
+    return [(f"OWASP: {sheets()[-k][0]}", f"https://cheatsheetseries.owasp.org/cheatsheets/{sheets()[-k][1]}.html", "Security guide") for n, k in found if n]
+
+
+def learn(q):
+    """Microsoft's documentation."""
+    d = json.loads(ask(f"https://learn.microsoft.com/api/search?search={q}&locale=en-us&%24top=3"))
+    return [(x["title"], x["url"], x.get("description") or "") for x in d.get("results", [])[:3]]
+
+
 def brave(q):
     key = os.environ.get("BRAVE_API_KEY")
     d = json.loads(ask(f"https://api.search.brave.com/res/v1/web/search?q={q}&count=8", headers={"X-Subscription-Token": key, "Accept": "application/json"}))
@@ -262,7 +338,7 @@ def search(query, n=6):
     q = "+".join(urllib.parse.quote(w) for w in kept)
     if not q:
         return []
-    sources, rows, bad = [wikipedia, stackoverflow, mdn, arxiv, github, news] + ([brave] if os.environ.get("BRAVE_API_KEY") else []), [], []
+    sources, rows, bad = [wikipedia, stackoverflow, mdn, arxiv, github, news] + ([brave] if os.environ.get("BRAVE_API_KEY") else []) + ([advisories, owasp] if SECURITY.search(query) else []) + ([learn] if MICROSOFT.search(query) else []), [], []
     pool = concurrent.futures.ThreadPoolExecutor(len(sources))
     jobs = {pool.submit(f, q): f.__name__ for f in sources}
     try:
@@ -279,7 +355,7 @@ def search(query, n=6):
     want, seen, out = set(words(query)), set(), []
     def fit(r):
         title, rest = set(words(r[1])), set(words(r[3]))
-        first = 1.5 if r[0] in ("wikipedia", "brave") and r == next(x for x in rows if x[0] == r[0]) else 0
+        first = {"wikipedia": 1.5, "brave": 1.5, "advisories": 1.5, "owasp": 3}.get(r[0], 0) if r == next(x for x in rows if x[0] == r[0]) else 0
         return sum(2 if w in title else 1 if w in rest else 0 for w in want) + first
     count, top = {}, max(map(fit, rows), default=0)
     for r in sorted(rows, key=fit, reverse=True):
